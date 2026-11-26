@@ -11,14 +11,12 @@ import { useTrackPlayback } from "@/components/player/useTrackPlayback";
 import { ReferenceList } from "@/components/references/ReferenceList";
 import { StatusBadge, StatusDropdown, STUDIO_STATUSES, OWNER_STATUSES } from "@/components/StatusBadge";
 import { NotificationBell } from "@/components/NotificationBell";
-import { TrackDropZone, type DroppedUploadItem } from "@/components/TrackDropZone";
 import { TrackDownloadControls } from "@/components/TrackDownloadControls";
 import { TrackEditMenu } from "@/components/TrackEditMenu";
 import { VersionPills } from "@/components/VersionPills";
 import { audioUrl } from "@/lib/audio-format";
 import { formatTime } from "@/lib/format";
-import { attachPlaybackFile } from "@/lib/ffmpeg-swarm";
-import { spacesEnabled, uploadDeliveriesToSpaces, uploadVersionToSpaces } from "@/lib/upload-client";
+import { spacesEnabled, uploadDeliveriesToSpaces } from "@/lib/upload-client";
 import type { ComposerDto, DeliveryKind, ProjectDto, TrackDto, VersionStatus, WorkspaceMode } from "@/lib/types";
 
 type StatusFilter = "all" | VersionStatus;
@@ -26,8 +24,8 @@ type TrackSortKey = "title" | "version" | "status" | "length";
 
 const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "review_requested", label: "In review" },
-  { id: "changes_requested", label: "Needs changes" },
+  { id: "review_requested", label: "Review" },
+  { id: "changes_requested", label: "Changes" },
   { id: "approved", label: "Approved" },
   { id: "rejected", label: "Rejected" },
 ];
@@ -39,10 +37,6 @@ const STATUS_SORT_ORDER: Record<VersionStatus, number> = {
   in_progress: 3,
   rejected: 4,
 };
-
-const TRACK_COLS =
-  "min-w-[42rem] grid-cols-[minmax(11rem,2fr)_minmax(7rem,1.15fr)_7.75rem_4.25rem_minmax(7.5rem,1fr)]";
-const TRACK_ROW = `grid ${TRACK_COLS} items-center gap-x-5 px-3 sm:gap-x-6 sm:px-4`;
 
 type Props = {
   mode: WorkspaceMode;
@@ -100,6 +94,7 @@ export function ReviewWorkspace({
   const [mobileSheet, setMobileSheet] = useState<null | "comments">(null);
   const projectMenuRef = useRef<HTMLDivElement>(null);
   const peopleRef = useRef<HTMLDivElement>(null);
+  const peopleSearchRef = useRef<HTMLInputElement>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const openAppNav = useOpenAppShellNav();
 
@@ -211,9 +206,6 @@ export function ReviewWorkspace({
   const versions = track?.versions ?? [];
 
   const isOwnTrack = ownsTrack(track);
-  const approvedVersion = track?.versions.find((row) => row.status === "approved");
-  const isApproved = Boolean(approvedVersion);
-  const canAddVersion = isOwnTrack && !isApproved;
   const canAddTracks = isComposer || (isAdmin && (composerFilter === null || composerFilter === project.ownerId));
   const showingAllComposers = isAdmin && composerFilter === null;
   const filterPerson = useMemo(() => {
@@ -241,8 +233,6 @@ export function ReviewWorkspace({
       (c) => c.name.toLowerCase().includes(peopleQueryNorm) || c.email.toLowerCase().includes(peopleQueryNorm),
     );
   }, [project.composers, peopleQueryNorm]);
-  const showPeopleList = overflowComposerCount > 0 || inviteable.length > 0;
-  const showPeopleSearch = project.composers.length + inviteable.length > 6;
 
   function personForTrack(item: TrackDto) {
     const id = item.composerId ?? project.ownerId;
@@ -256,15 +246,6 @@ export function ReviewWorkspace({
       }
     );
   }
-
-  const versionTargets = useMemo(
-    () =>
-      visibleTracks
-        .filter((t) => ownsTrack(t) && !t.versions.some((row) => row.status === "approved"))
-        .map((t) => ({ id: t.id, title: t.title })),
-    [visibleTracks, isComposer, isAdmin, isReviewer, userId, composerIds],
-  );
-  const showDropZone = canAddTracks || versionTargets.length > 0;
 
   useEffect(() => {
     if (!projectMenuOpen) return;
@@ -284,7 +265,11 @@ export function ReviewWorkspace({
       }
     }
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    const focusTimer = window.setTimeout(() => peopleSearchRef.current?.focus(), 0);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.clearTimeout(focusTimer);
+    };
   }, [peopleOpen]);
 
   useEffect(() => {
@@ -499,86 +484,6 @@ export function ReviewWorkspace({
     await navigator.clipboard.writeText(`${window.location.origin}${path}`);
     setCopied(kind);
     setTimeout(() => setCopied(""), 1500);
-  }
-
-  async function uploadVersionToTrack(targetTrackId: string, file: File) {
-    if (await spacesEnabled()) {
-      const json = await uploadVersionToSpaces({
-        file,
-        projectId: project.id,
-        trackId: targetTrackId,
-        onStatus: setBusyLabel,
-      });
-      return { trackId: json.trackId, versionId: json.version.id };
-    }
-    const data = new FormData();
-    data.set("projectId", project.id);
-    data.set("trackId", targetTrackId);
-    setBusyLabel(`Converting ${file.name} to MP3…`);
-    await attachPlaybackFile(data, file, (ratio) => {
-      setBusyLabel(`Converting ${file.name} to MP3… ${Math.round(ratio * 100)}%`);
-    });
-    setBusyLabel("Uploading version…");
-    const res = await fetch("/api/upload", { method: "POST", body: data });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error ?? "Upload failed");
-    return { trackId: targetTrackId, versionId: json.version.id as string };
-  }
-
-  async function uploadDroppedItems(items: DroppedUploadItem[]) {
-    if (items.length === 0) return;
-    setBusy(true);
-    setError("");
-    let lastTrackId = trackId;
-    let lastVersionId = versionId;
-    const versionTargetIds = new Set(versionTargets.map((t) => t.id));
-    try {
-      for (const item of items) {
-        if (item.kind === "version") {
-          if (!versionTargetIds.has(item.trackId)) throw new Error("That track cannot accept a new version");
-          const out = await uploadVersionToTrack(item.trackId, item.file);
-          lastTrackId = out.trackId;
-          lastVersionId = out.versionId;
-          continue;
-        }
-        if (!canAddTracks) throw new Error("Cannot add new tracks here");
-        if (await spacesEnabled()) {
-          const json = await uploadVersionToSpaces({
-            file: item.file,
-            projectId: project.id,
-            title: item.title,
-            onStatus: setBusyLabel,
-          });
-          lastTrackId = json.trackId;
-          lastVersionId = json.version.id;
-          continue;
-        }
-        const data = new FormData();
-        data.set("projectId", project.id);
-        data.set("title", item.title);
-        setBusyLabel(`Converting ${item.title} to MP3…`);
-        await attachPlaybackFile(data, item.file, (ratio) => {
-          setBusyLabel(`Converting ${item.title} to MP3… ${Math.round(ratio * 100)}%`);
-        });
-        setBusyLabel(`Uploading ${item.title}…`);
-        const res = await fetch("/api/upload", { method: "POST", body: data });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error ?? "Upload failed");
-        lastTrackId = json.trackId;
-        lastVersionId = json.version.id;
-      }
-      await reload();
-      setPlayhead(0);
-      setKeepPlaying(false);
-      setTrackId(lastTrackId);
-      setVersionId(lastVersionId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
-      await reload();
-    } finally {
-      setBusy(false);
-      setBusyLabel("");
-    }
   }
 
   async function saveTrackTitle(id: string, currentTitle: string, title: string) {
@@ -1121,7 +1026,7 @@ export function ReviewWorkspace({
                 {peopleOpen ? "×" : "+"}
               </button>
               {peopleOpen && (
-                <div className="absolute top-full left-1/2 z-40 mt-2 w-72 -translate-x-1/2 space-y-2 rounded-lg border border-line bg-surface p-3 shadow-xl">
+                <div className="absolute top-full left-1/2 z-40 mt-2 w-80 -translate-x-1/2 space-y-3 rounded-lg border border-line bg-surface p-3 shadow-xl">
                   <button
                     type="button"
                     onClick={() => void copy("invite")}
@@ -1130,20 +1035,29 @@ export function ReviewWorkspace({
                     {copied === "invite" ? "Invite link copied" : "Copy invite link"}
                   </button>
                   <p className="text-xs text-mute">Anyone with the link can join and upload.</p>
-                  {showPeopleList && (
-                    <>
-                      {showPeopleSearch && (
-                        <input
-                          value={peopleQuery}
-                          onChange={(e) => setPeopleQuery(e.target.value)}
-                          placeholder="Find people…"
-                          className="w-full rounded-md border border-line bg-bg px-3 py-1.5 text-sm outline-none focus:border-brass"
-                        />
-                      )}
-                      <ul className="max-h-48 space-y-0.5 overflow-y-auto">
-                        {overflowComposerCount > 0 &&
-                          filteredProjectComposers.map((composer) => (
-                            <li key={composer.id} className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-surface-2">
+
+                  <div className="space-y-2 border-t border-line pt-3">
+                    <p className="text-xs font-medium uppercase tracking-wide text-mute">Your people</p>
+                    <input
+                      ref={peopleSearchRef}
+                      value={peopleQuery}
+                      onChange={(e) => setPeopleQuery(e.target.value)}
+                      placeholder="Search name or email…"
+                      className="w-full rounded-md border border-line bg-bg px-3 py-1.5 text-sm outline-none focus:border-brass"
+                    />
+                    <ul className="max-h-56 space-y-0.5 overflow-y-auto">
+                      {project.composers.length > 0 && (
+                        <>
+                          {!peopleQueryNorm && (
+                            <li className="px-1 pb-1 pt-0.5 text-[11px] uppercase tracking-wide text-mute">
+                              On this project
+                            </li>
+                          )}
+                          {filteredProjectComposers.map((composer) => (
+                            <li
+                              key={composer.id}
+                              className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-surface-2"
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1157,13 +1071,16 @@ export function ReviewWorkspace({
                               >
                                 {composer.avatarUrl ? (
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={composer.avatarUrl} alt="" className="h-6 w-6 rounded-full object-cover" />
+                                  <img src={composer.avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
                                 ) : (
-                                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-xs">
+                                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-surface-2 text-xs">
                                     {composer.name.slice(0, 1).toUpperCase()}
                                   </span>
                                 )}
-                                <span className="min-w-0 flex-1 truncate text-sm">{composer.name}</span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm">{composer.name}</span>
+                                  <span className="block truncate text-xs text-mute">{composer.email}</span>
+                                </span>
                               </button>
                               <button
                                 type="button"
@@ -1175,35 +1092,56 @@ export function ReviewWorkspace({
                               </button>
                             </li>
                           ))}
-                        {filteredInviteable.map((composer) => (
-                          <li key={`add-${composer.id}`}>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void addExistingComposer(composer.id)}
-                              className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left hover:bg-surface-2 disabled:opacity-40"
-                            >
-                              {composer.avatarUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={composer.avatarUrl} alt="" className="h-6 w-6 rounded-full object-cover" />
-                              ) : (
-                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-xs">
-                                  {composer.name.slice(0, 1).toUpperCase()}
-                                </span>
-                              )}
-                              <span className="min-w-0 flex-1 truncate text-sm">{composer.name}</span>
-                              <span className="shrink-0 text-xs text-brass">Add</span>
-                            </button>
-                          </li>
-                        ))}
-                        {peopleQueryNorm &&
-                          (overflowComposerCount === 0 || filteredProjectComposers.length === 0) &&
-                          filteredInviteable.length === 0 && (
-                            <li className="px-1 py-2 text-xs text-mute">No matches</li>
+                        </>
+                      )}
+
+                      {inviteable.length > 0 ? (
+                        <>
+                          {!peopleQueryNorm && (
+                            <li className="px-1 pb-1 pt-2 text-[11px] uppercase tracking-wide text-mute">
+                              Add from other projects
+                            </li>
                           )}
-                      </ul>
-                    </>
-                  )}
+                          {filteredInviteable.map((composer) => (
+                            <li key={`add-${composer.id}`}>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void addExistingComposer(composer.id)}
+                                className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-surface-2 disabled:opacity-40"
+                              >
+                                {composer.avatarUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={composer.avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover" />
+                                ) : (
+                                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-surface-2 text-xs">
+                                    {composer.name.slice(0, 1).toUpperCase()}
+                                  </span>
+                                )}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm">{composer.name}</span>
+                                  <span className="block truncate text-xs text-mute">{composer.email}</span>
+                                </span>
+                                <span className="shrink-0 text-xs text-brass">Add</span>
+                              </button>
+                            </li>
+                          ))}
+                        </>
+                      ) : (
+                        !peopleQueryNorm && (
+                          <li className="px-1 py-2 text-xs text-mute">
+                            People you&apos;ve invited before will show up here to add in one click.
+                          </li>
+                        )
+                      )}
+
+                      {peopleQueryNorm &&
+                        filteredProjectComposers.length === 0 &&
+                        filteredInviteable.length === 0 && (
+                          <li className="px-1 py-2 text-xs text-mute">No matches</li>
+                        )}
+                    </ul>
+                  </div>
                 </div>
               )}
             </div>
@@ -1292,133 +1230,84 @@ export function ReviewWorkspace({
 
       <div className="relative flex min-h-0 flex-1 flex-col min-[880px]:grid min-[880px]:grid-cols-[minmax(0,1fr)_300px]">
         <section
-          className={`min-h-0 flex-col border-line bg-bg pb-[72px] min-[880px]:flex min-[880px]:border-r min-[880px]:pb-0 ${
+          className={`min-h-0 flex-col border-line bg-bg min-[880px]:flex min-[880px]:border-r ${
             mobileSheet === "comments" ? "hidden" : "flex"
           }`}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 sm:p-5">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-16 sm:p-5 min-[880px]:pb-5">
             {!isAdmin && project.notes && <p className="text-sm text-mute">{project.notes}</p>}
 
             <section className="space-y-2">
-              {showDropZone ? (
-                <TrackDropZone
-                  variant="toolbar"
-                  disabled={busy}
-                  versionTargets={versionTargets}
-                  defaultVersionTrackId={canAddVersion ? track?.id : undefined}
-                  onUpload={uploadDroppedItems}
-                  leading={
-                    <h2 className="type-section shrink-0">Tracks</h2>
-                  }
-                >
-                  <div className="flex flex-wrap items-center gap-1">
-                    {STATUS_FILTERS.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => applyStatusFilter(item.id)}
-                        className={`type-ui rounded-full px-2 py-0.5 ${
-                          statusFilter === item.id
-                            ? "bg-brass text-bg"
-                            : "bg-surface-2 text-mute hover:text-ink"
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                    {filterPerson && (
-                      <span className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-mute" title={filterPerson.label}>
-                        <span className="h-5 w-5 shrink-0 overflow-hidden rounded-full">
-                          {filterPerson.avatarUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={filterPerson.avatarUrl} alt="" className="h-full w-full object-cover" />
-                          ) : (
-                            <span className="flex h-full w-full items-center justify-center bg-surface-2 text-xs text-ink">
-                              {filterPerson.name.slice(0, 1).toUpperCase()}
-                            </span>
-                          )}
-                        </span>
-                        <span className="truncate">{filterPerson.label}</span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <h2 className="type-section shrink-0">Tracks</h2>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                  {STATUS_FILTERS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyStatusFilter(item.id)}
+                      className={`type-ui rounded-full px-2 py-0.5 ${
+                        statusFilter === item.id
+                          ? "bg-brass text-bg"
+                          : "bg-surface-2 text-mute hover:text-ink"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                  {filterPerson && (
+                    <span className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-mute" title={filterPerson.label}>
+                      <span className="h-5 w-5 shrink-0 overflow-hidden rounded-full">
+                        {filterPerson.avatarUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={filterPerson.avatarUrl} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center bg-surface-2 text-xs text-ink">
+                            {filterPerson.name.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </div>
-                </TrackDropZone>
-              ) : (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <h2 className="type-section shrink-0">Tracks</h2>
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                    {STATUS_FILTERS.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => applyStatusFilter(item.id)}
-                        className={`type-ui rounded-full px-2 py-0.5 ${
-                          statusFilter === item.id
-                            ? "bg-brass text-bg"
-                            : "bg-surface-2 text-mute hover:text-ink"
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                    {filterPerson && (
-                      <span className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-mute" title={filterPerson.label}>
-                        <span className="h-5 w-5 shrink-0 overflow-hidden rounded-full">
-                          {filterPerson.avatarUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={filterPerson.avatarUrl} alt="" className="h-full w-full object-cover" />
-                          ) : (
-                            <span className="flex h-full w-full items-center justify-center bg-surface-2 text-xs text-ink">
-                              {filterPerson.name.slice(0, 1).toUpperCase()}
-                            </span>
-                          )}
-                        </span>
-                        <span className="truncate">{filterPerson.label}</span>
+                      <span className="truncate">{filterPerson.label}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-1">
+                {(
+                  [
+                    { key: "title", label: "Title" },
+                    { key: "status", label: "Status" },
+                    { key: "length", label: "Length" },
+                    { key: "version", label: "Version" },
+                  ] as const
+                ).map((col) => {
+                  const active = trackSort.key === col.key;
+                  return (
+                    <button
+                      key={col.key}
+                      type="button"
+                      onClick={() => toggleTrackSort(col.key)}
+                      className={`type-ui rounded-full px-2 py-0.5 ${
+                        active ? "bg-brass-dim text-brass" : "text-mute hover:text-ink"
+                      }`}
+                      aria-sort={active ? (trackSort.dir === "asc" ? "ascending" : "descending") : "none"}
+                    >
+                      {col.label}
+                      <span className="ml-1 type-mono opacity-70" aria-hidden>
+                        {active ? (trackSort.dir === "asc" ? "↑" : "↓") : ""}
                       </span>
-                    )}
-                  </div>
-                </div>
-              )}
-              <div className="overflow-x-auto rounded-md border border-line">
-                <div
-                  className={`${TRACK_ROW} border-b border-line bg-surface-2/50 py-2`}
-                  role="row"
-                >
-                  {(
-                    [
-                      { key: "title", label: "Track", justify: "" },
-                      { key: "version", label: "Version", justify: "justify-center" },
-                      { key: "status", label: "Status", justify: "" },
-                      { key: "length", label: "Length", justify: "justify-end" },
-                    ] as const
-                  ).map((col) => {
-                    const active = trackSort.key === col.key;
-                    return (
-                      <button
-                        key={col.key}
-                        type="button"
-                        onClick={() => toggleTrackSort(col.key)}
-                        className={`type-section inline-flex w-full items-center gap-1.5 hover:text-ink ${col.justify} ${
-                          active ? "text-brass" : ""
-                        }`}
-                        aria-sort={active ? (trackSort.dir === "asc" ? "ascending" : "descending") : "none"}
-                      >
-                        {col.label}
-                        <span className={`type-mono ${active ? "opacity-100" : "opacity-35"}`} aria-hidden>
-                          {active ? (trackSort.dir === "asc" ? "↑" : "↓") : "↕"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  <span className="type-section w-full text-right">
-                    Files
-                  </span>
-                </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-                {sortedTracks.length === 0 && (
-                  <p className="px-4 py-3 text-sm text-mute">No tracks match these filters.</p>
-                )}
-                <ul>
+              {sortedTracks.length === 0 && (
+                <p className="rounded-xl border border-line bg-surface px-4 py-6 text-sm text-mute">
+                  No tracks match these filters.
+                </p>
+              )}
+
+              <ul className="space-y-3">
                 {sortedTracks.map((item) => {
                   const badge = trackBadgeStatus(item);
                   const person = personForTrack(item);
@@ -1437,6 +1326,10 @@ export function ReviewWorkspace({
                   const showDeliveriesButton = canUploadDeliveries || hasDeliveries;
                   const deliveriesOpen = deliveriesOpenId === item.id;
                   const downloadVersion = itemVersion;
+                  const previewClips =
+                    !selected && displayVersion
+                      ? [{ id: displayVersion.id, url: audioUrl(displayVersion.id, shareToken), comments: [] }]
+                      : [];
                   return (
                     <li
                       key={item.id}
@@ -1446,148 +1339,206 @@ export function ReviewWorkspace({
                         if (displayVersion) playTrackFromList(item.id);
                         else selectTrack(item.id, { keepSheet: true });
                       }}
-                      className={`group relative cursor-pointer border-b border-line/50 last:border-b-0 transition ${
+                      className={`group relative cursor-pointer overflow-hidden rounded-xl border transition ${
                         itemRejected ? "opacity-45 grayscale" : ""
                       } ${
-                        selected
-                          ? "border-l-[3px] border-l-brass bg-brass-dim/40 shadow-[inset_0_0_0_1px_rgba(212,160,84,0.35)]"
-                          : "border-l-[3px] border-l-transparent hover:bg-surface-2/50"
+                        selected || playing
+                          ? "border-brass/50 bg-surface shadow-[0_0_0_1px_rgba(212,160,84,0.2)]"
+                          : "border-line bg-surface hover:border-line hover:bg-surface-2/40"
                       }`}
                     >
-                      <div className={`${TRACK_ROW} h-[52px]`}>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => playTrackFromList(item.id)}
-                            disabled={!displayVersion}
-                            title={person.name}
-                            className={`relative h-9 w-9 shrink-0 overflow-hidden rounded-md transition disabled:opacity-30 ${
-                              playing ? "ring-2 ring-brass ring-offset-1 ring-offset-bg" : ""
-                            }`}
-                            aria-label={
-                              playing
-                                ? `Pause ${item.title} (${person.name})`
-                                : `Play ${item.title} (${person.name})`
-                            }
-                          >
-                            {person.avatarUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={person.avatarUrl} alt="" className="h-full w-full object-cover" />
-                            ) : (
-                              <span className="flex h-full w-full items-center justify-center bg-surface-2 type-ui text-ink">
-                                {person.name.slice(0, 1).toUpperCase()}
-                              </span>
-                            )}
-                            <span
-                              className={`absolute inset-0 flex items-center justify-center bg-black/50 transition ${
-                                playing
-                                  ? "opacity-100"
-                                  : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                      <div className="grid min-[560px]:grid-cols-[minmax(0,1fr)_8.5rem]">
+                        <div className="flex min-w-0 flex-col gap-2.5 p-3 sm:p-3.5">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => playTrackFromList(item.id)}
+                              disabled={!displayVersion}
+                              title={person.name}
+                              className={`relative h-9 w-9 shrink-0 overflow-hidden rounded-full border border-line transition disabled:opacity-30 ${
+                                playing ? "border-brass bg-brass-dim ring-2 ring-brass/40" : "bg-surface-2"
                               }`}
-                              aria-hidden
+                              aria-label={
+                                playing
+                                  ? `Pause ${item.title} (${person.name})`
+                                  : `Play ${item.title} (${person.name})`
+                              }
                             >
-                              {playing ? (
-                                <svg viewBox="0 0 24 24" className="h-5 w-5 fill-brass drop-shadow" aria-hidden>
-                                  <path d="M6 4h5v16H6V4Zm7 0h5v16h-5V4Z" />
-                                </svg>
+                              {person.avatarUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={person.avatarUrl} alt="" className="h-full w-full object-cover" />
                               ) : (
-                                <svg viewBox="0 0 24 24" className="ml-0.5 h-6 w-6 fill-brass drop-shadow" aria-hidden>
-                                  <path d="M7 3.5v17l14-8.5L7 3.5Z" />
-                                </svg>
+                                <span className="flex h-full w-full items-center justify-center type-ui text-ink">
+                                  {person.name.slice(0, 1).toUpperCase()}
+                                </span>
                               )}
-                            </span>
-                            {item.hasNewComment && !playing && (
                               <span
-                                className="absolute -top-0.5 -right-0.5 z-10 h-2.5 w-2.5 rounded-full bg-brass ring-2 ring-bg group-hover:opacity-0"
-                                title="New comment"
-                                aria-label="New comment"
+                                className={`absolute inset-0 flex items-center justify-center bg-black/55 transition ${
+                                  playing
+                                    ? "opacity-100"
+                                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                                }`}
+                                aria-hidden
+                              >
+                                {playing ? (
+                                  <svg viewBox="0 0 24 24" className="h-4 w-4 fill-brass drop-shadow" aria-hidden>
+                                    <path d="M6 4h5v16H6V4Zm7 0h5v16h-5V4Z" />
+                                  </svg>
+                                ) : (
+                                  <svg viewBox="0 0 24 24" className="ml-0.5 h-5 w-5 fill-brass drop-shadow" aria-hidden>
+                                    <path d="M7 3.5v17l14-8.5L7 3.5Z" />
+                                  </svg>
+                                )}
+                              </span>
+                              {item.hasNewComment && !playing && (
+                                <span
+                                  className="absolute -top-0.5 -right-0.5 z-10 h-2.5 w-2.5 rounded-full bg-brass ring-2 ring-bg group-hover:opacity-0"
+                                  title="New comment"
+                                  aria-label="New comment"
+                                />
+                              )}
+                            </button>
+
+                            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (displayVersion) playTrackFromList(item.id);
+                                  else selectTrack(item.id, { keepSheet: true });
+                                }}
+                                className="min-w-0 truncate text-left text-sm font-medium"
+                              >
+                                <span className={selected || playing ? "text-brass" : "text-ink"}>{item.title}</span>
+                                {showingAllComposers && (
+                                  <span className="font-normal text-mute"> · {person.name}</span>
+                                )}
+                                {isAdmin && item.unread && (
+                                  <span className="font-normal text-brass"> · new</span>
+                                )}
+                              </button>
+                              <span className="type-mono shrink-0 text-mute">
+                                {duration != null ? formatTime(duration) : "—"}
+                              </span>
+                            </div>
+
+                            {itemIsOwn && (
+                              <div data-no-activate>
+                                <TrackEditMenu
+                                  title={item.title}
+                                  versions={item.versions.map((row) => ({
+                                    id: row.id,
+                                    versionNumber: row.versionNumber,
+                                  }))}
+                                  canDelete
+                                  onRename={(title) => saveTrackTitle(item.id, item.title, title)}
+                                  onDelete={() => void trashTrack(item.id, item.title)}
+                                  onDeleteVersion={(id) => void trashVersion(item, id)}
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="min-h-14" data-no-activate={selected ? true : undefined}>
+                            {selected && version ? (
+                              <WaveformPlayer
+                                compact
+                                live
+                                clips={playerClips}
+                                activeId={version.id}
+                                onTime={setPlayhead}
+                                seekTo={seekTo}
+                                seekNonce={seekNonce}
+                                startAt={playhead}
+                                autoplay={keepPlaying}
+                                onPlaying={(isPlaying) => {
+                                  setKeepPlaying(isPlaying);
+                                  if (isPlaying) markVersionHeard(version.id);
+                                }}
+                                onDuration={(d) => {
+                                  if (!version.durationSeconds) void persistDuration(d);
+                                }}
+                                onJumpToComment={(seconds) => {
+                                  setSeekTo(seconds);
+                                  setSeekNonce(Date.now());
+                                }}
                               />
+                            ) : displayVersion ? (
+                              <WaveformPlayer
+                                compact
+                                live={false}
+                                clips={previewClips}
+                                activeId={displayVersion.id}
+                                onTime={() => {}}
+                                onActivate={() => selectTrack(item.id, { keepSheet: true })}
+                              />
+                            ) : (
+                              <div className="flex h-14 items-center rounded-md border border-line bg-bg px-3 text-xs text-mute">
+                                No audio
+                              </div>
                             )}
-                          </button>
+                          </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (displayVersion) playTrackFromList(item.id);
-                              else selectTrack(item.id, { keepSheet: true });
-                            }}
-                            className="min-w-0 truncate text-left text-sm"
-                          >
-                            <span className={selected ? "font-medium text-brass" : "text-ink"}>{item.title}</span>
-                            {showingAllComposers && (
-                              <span className="text-mute"> · {person.name}</span>
-                            )}
-                            {isAdmin && item.unread && <span className="text-brass"> · new</span>}
-                          </button>
-                        </div>
-
-                        <VersionPills
-                          versions={item.versions}
-                          selectedId={selected ? itemVersion?.id : undefined}
-                          focusId={itemVersion?.id}
-                          onSelect={(id) => {
-                            selectTrack(item.id, { keepSheet: true });
-                            setVersionId(id);
-                          }}
-                        />
-
-                        <div className="flex min-w-0 items-center">
-                          {itemCanSetStatus && itemVersion ? (
-                            <StatusDropdown
-                              compact
-                              status={itemVersion.status}
-                              disabled={busy}
-                              options={statusOptions}
-                              onChange={(status) => void setStatus(status)}
-                            />
-                          ) : (isComposer || isAdmin) && badge ? (
-                            <StatusBadge status={badge} compact />
-                          ) : null}
-                        </div>
-
-                        <span className="type-mono text-right text-mute">
-                          {duration != null ? formatTime(duration) : "—"}
-                        </span>
-
-                        <div className="flex min-w-0 items-center justify-end gap-1.5">
-                          <TrackDownloadControls
-                            deliveries={item.deliveries ?? []}
-                            previewHref={
-                              downloadVersion
-                                ? audioUrl(downloadVersion.id, shareToken, "preview")
-                                : undefined
-                            }
-                            previewFilename={
-                              downloadVersion
-                                ? downloadVersion.originalFilename.replace(/\.[^.]+$/, "") + ".mp3"
-                                : undefined
-                            }
-                            showDeliveries={showDeliveriesButton}
-                            deliveriesOpen={deliveriesOpen}
-                            onToggleDeliveries={() => {
-                              setDeliveriesOpenId((current) => (current === item.id ? null : item.id));
-                              if (!selected) selectTrack(item.id, { keepSheet: true });
+                          <VersionPills
+                            versions={item.versions}
+                            selectedId={selected ? itemVersion?.id : undefined}
+                            focusId={itemVersion?.id}
+                            onSelect={(id) => {
+                              selectTrack(item.id, { keepSheet: true });
+                              setVersionId(id);
                             }}
                           />
-
-                          {itemIsOwn && (
-                            <TrackEditMenu
-                              title={item.title}
-                              versions={item.versions.map((row) => ({
-                                id: row.id,
-                                versionNumber: row.versionNumber,
-                              }))}
-                              canDelete
-                              onRename={(title) => saveTrackTitle(item.id, item.title, title)}
-                              onDelete={() => void trashTrack(item.id, item.title)}
-                              onDeleteVersion={(id) => void trashVersion(item, id)}
-                            />
-                          )}
                         </div>
+
+                        <aside
+                          className="flex min-w-0 flex-row items-start justify-between gap-4 border-t border-line bg-surface-2/80 px-3 py-2.5 min-[560px]:flex-col min-[560px]:justify-between min-[560px]:gap-3 min-[560px]:border-t-0 min-[560px]:border-l min-[560px]:px-2.5 min-[560px]:py-3"
+                          data-no-activate
+                        >
+                          <div className="flex min-w-0 flex-col gap-1.5">
+                            <span className="type-section">Status</span>
+                            <div className="min-w-0">
+                              {itemCanSetStatus && itemVersion ? (
+                                <StatusDropdown
+                                  compact
+                                  status={itemVersion.status}
+                                  disabled={busy}
+                                  options={statusOptions}
+                                  onChange={(status) => void setStatus(status)}
+                                />
+                              ) : (isComposer || isAdmin) && badge ? (
+                                <StatusBadge status={badge} compact />
+                              ) : (
+                                <span className="text-xs text-mute">—</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex min-w-0 flex-1 flex-col gap-1.5 min-[560px]:flex-none min-[560px]:w-full">
+                            <span className="type-section">Files</span>
+                            <TrackDownloadControls
+                              layout="rail"
+                              deliveries={item.deliveries ?? []}
+                              previewHref={
+                                downloadVersion
+                                  ? audioUrl(downloadVersion.id, shareToken, "preview")
+                                  : undefined
+                              }
+                              previewFilename={
+                                downloadVersion
+                                  ? downloadVersion.originalFilename.replace(/\.[^.]+$/, "") + ".mp3"
+                                  : undefined
+                              }
+                              showDeliveries={showDeliveriesButton}
+                              deliveriesOpen={deliveriesOpen}
+                              onToggleDeliveries={() => {
+                                setDeliveriesOpenId((current) => (current === item.id ? null : item.id));
+                                if (!selected) selectTrack(item.id, { keepSheet: true });
+                              }}
+                            />
+                          </div>
+                        </aside>
                       </div>
 
                       {deliveriesOpen && (
-                        <div className="border-t border-line/40 px-2 py-2" data-no-activate>
+                        <div className="border-t border-line/40 px-3 py-2" data-no-activate>
                           <DeliveryPanel
                             compact
                             trackId={item.id}
@@ -1603,8 +1554,7 @@ export function ReviewWorkspace({
                     </li>
                   );
                 })}
-                </ul>
-              </div>
+              </ul>
             </section>
 
             {!isReviewer && visibleArchivedTracks.length > 0 && (
@@ -1670,67 +1620,13 @@ export function ReviewWorkspace({
                 </div>
               </details>
             )}
-            {!version && !showDropZone && visibleTracks.length === 0 && (
+            {!version && !canAddTracks && visibleTracks.length === 0 && (
               <p className="text-sm text-mute">No audio yet.</p>
             )}
+            {!version && canAddTracks && visibleTracks.length === 0 && (
+              <p className="text-sm text-mute">No tracks yet — use Upload in the sidebar to add audio.</p>
+            )}
           </div>
-
-          {version && track && (
-            <div className="relative z-10 shrink-0 border-t border-line bg-surface">
-              <div className="grid h-[72px] grid-cols-[auto_minmax(5rem,10rem)_minmax(0,1fr)_auto] items-center gap-2.5 px-3">
-                <button
-                  type="button"
-                  onClick={() => playTrackFromList(track.id)}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                    keepPlaying ? "bg-brass text-bg ring-2 ring-brass/50" : "bg-brass text-bg hover:brightness-110"
-                  }`}
-                  aria-label={keepPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-                >
-                  {keepPlaying ? (
-                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden>
-                      <path d="M7 5h4v14H7V5Zm6 0h4v14h-4V5Z" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" className="ml-0.5 h-3.5 w-3.5 fill-current" aria-hidden>
-                      <path d="M8 5.14v13.72L19 12 8 5.14Z" />
-                    </svg>
-                  )}
-                </button>
-                <p className="min-w-0 truncate text-sm">
-                  <span className="font-medium text-brass">{track.title}</span>
-                  <span className="text-mute"> · v{version.versionNumber}</span>
-                </p>
-                <div className="min-h-0 min-w-0 self-stretch py-2">
-                  <WaveformPlayer
-                    inline
-                    live
-                    clips={playerClips}
-                    activeId={version.id}
-                    onTime={setPlayhead}
-                    seekTo={seekTo}
-                    seekNonce={seekNonce}
-                    startAt={playhead}
-                    autoplay={keepPlaying}
-                    onPlaying={(isPlaying) => {
-                      setKeepPlaying(isPlaying);
-                      if (isPlaying) markVersionHeard(version.id);
-                    }}
-                    onDuration={(d) => {
-                      if (!version.durationSeconds) void persistDuration(d);
-                    }}
-                    onJumpToComment={(seconds) => {
-                      setSeekTo(seconds);
-                      setSeekNonce(Date.now());
-                    }}
-                  />
-                </div>
-                <span className="type-mono shrink-0 text-mute">
-                  {formatTime(playhead)}
-                  {version.durationSeconds != null ? ` / ${formatTime(version.durationSeconds)}` : ""}
-                </span>
-              </div>
-            </div>
-          )}
         </section>
 
         <aside

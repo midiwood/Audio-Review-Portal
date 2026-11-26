@@ -90,7 +90,7 @@ export function VersionPills({ versions, selectedId, focusId, onSelect }: Props)
   })`;
 
   return (
-    <div className="flex min-w-0 items-center justify-center gap-1" data-no-activate>
+    <div className="flex min-w-0 items-center justify-start gap-1" data-no-activate>
       {overflowing && <Arrow dir="left" enabled={canLeft} onClick={() => page(-1)} />}
       <div
         ref={scrollerRef}

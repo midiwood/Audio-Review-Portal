@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppShellNavProvider } from "@/components/AppShellNav";
 import { LogoutButton } from "@/components/LogoutButton";
 import { NotificationBell } from "@/components/NotificationBell";
+import { UploadModal } from "@/components/UploadModal";
 import { WorkspaceModeSwitch } from "@/components/WorkspaceModeSwitch";
 import type { SuperadminWorkspaceMode } from "@/lib/types";
 
@@ -28,9 +29,12 @@ export function AppShell({
   orgName = null,
   showSettings,
   showStaff = false,
+  showPeople = false,
   workspaceMode = null,
   appVersion,
   appEnvLabel,
+  userId,
+  isSuperadmin = false,
   children,
 }: {
   name: string;
@@ -40,19 +44,24 @@ export function AppShell({
   orgName?: string | null;
   showSettings: boolean;
   showStaff?: boolean;
+  showPeople?: boolean;
   /** Superadmin mode switch; null for non-superadmins. */
   workspaceMode?: SuperadminWorkspaceMode | null;
   appVersion: string;
   /** e.g. Dev / Live */
   appEnvLabel: string;
+  userId: string;
+  isSuperadmin?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const isWorkspace = /^\/projects\/[^/]+$/.test(pathname);
   const inSettings = pathname.startsWith("/settings");
   const inAccount = pathname.startsWith("/profile");
   const inStaff = pathname.startsWith("/staff");
+  const inPeople = pathname.startsWith("/people");
   const inProjectsNav = pathname === "/projects" || isWorkspace;
   const openNav = useCallback(() => setOpen(true), []);
   const homeHref = showSettings ? "/settings/users" : "/projects";
@@ -126,10 +135,16 @@ export function AppShell({
           <>
             <Link
               href="/projects"
-              className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff)}`}
+              className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff && !inPeople)}`}
             >
               Projects
             </Link>
+
+            {showPeople && (
+              <Link href="/people" className={`type-ui rounded-md px-3 py-2 ${navClass(inPeople)}`}>
+                People
+              </Link>
+            )}
 
             {showStaff && (
               <Link href="/staff" className={`type-ui rounded-md px-3 py-2 ${navClass(inStaff)}`}>
@@ -138,6 +153,20 @@ export function AppShell({
             )}
           </>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setUploadOpen(true);
+            setOpen(false);
+          }}
+          className="type-ui mt-4 flex w-full items-center gap-2 rounded-md border border-dashed border-line px-3 py-2 text-left text-mute hover:border-brass hover:bg-brass-dim hover:text-brass"
+        >
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden>
+            <path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 3v2h14v-2H5Z" />
+          </svg>
+          Upload
+        </button>
       </nav>
 
       <div className="mt-auto border-t border-line px-3 py-3">
@@ -204,6 +233,13 @@ export function AppShell({
           <main className={`min-h-0 flex-1 ${isWorkspace ? "overflow-hidden" : "overflow-y-auto"}`}>{children}</main>
         </div>
       </div>
+
+      <UploadModal
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        userId={userId}
+        isSuperadmin={isSuperadmin}
+      />
     </AppShellNavProvider>
   );
 }
