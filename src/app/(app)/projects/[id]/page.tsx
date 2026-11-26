@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ReviewWorkspace } from "@/components/review/ReviewWorkspace";
-import { isSuperadmin, requireUser } from "@/lib/auth";
+import { accessContextFor, isSuperadminAdminMode, requireUser } from "@/lib/auth";
 import { getProjectAccess, getProjectById } from "@/lib/data";
 
 export default async function ProjectPage({
@@ -11,9 +11,10 @@ export default async function ProjectPage({
   searchParams: Promise<{ track?: string }>;
 }) {
   const user = await requireUser();
+  const ctx = accessContextFor(user);
   const { id } = await params;
   const { track: trackId } = await searchParams;
-  const access = getProjectAccess(id, user.userId);
+  const access = getProjectAccess(id, user.userId, ctx);
   if (!access) notFound();
   const project = getProjectById(id, {
     kind: access.kind,
@@ -30,7 +31,7 @@ export default async function ProjectPage({
       project={project}
       ownerName={user.name}
       userId={user.userId}
-      isSuperadmin={isSuperadmin(user)}
+      isSuperadmin={isSuperadminAdminMode(user)}
       initialTrackId={trackId}
       embedded
     />

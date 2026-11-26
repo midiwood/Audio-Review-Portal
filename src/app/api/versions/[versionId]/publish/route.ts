@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { canManageTrackMedia, countTrackVersions, getVersion, publishVersion } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { notifyUpload } from "@/lib/notify";
@@ -6,6 +6,7 @@ import { notifyUpload } from "@/lib/notify";
 export async function POST(_request: Request, context: { params: Promise<{ versionId: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { versionId } = await context.params;
 
   const existing = getVersion(versionId);
@@ -14,7 +15,7 @@ export async function POST(_request: Request, context: { params: Promise<{ versi
     return jsonError("Only draft versions can be published", 400);
   }
 
-  const access = canManageTrackMedia(user.userId, existing.trackId);
+  const access = canManageTrackMedia(user.userId, existing.trackId, ctx);
   if (!access) return jsonError("Only the track owner can publish this version", 403);
 
   const version = publishVersion(versionId);

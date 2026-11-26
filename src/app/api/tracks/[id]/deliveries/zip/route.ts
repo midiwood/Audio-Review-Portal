@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { ZipArchive } from "archiver";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { contentDisposition, downloadFilename } from "@/lib/audio-format";
 import { canAccessDeliveries, getTrackAccess, listDeliveriesForTrack } from "@/lib/data";
 import { jsonError } from "@/lib/http";
@@ -30,9 +30,10 @@ function zipEntryName(kind: string, originalFilename: string, used: Set<string>)
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
   const access = getTrackAccess(id);
-  const allowed = access ? canAccessDeliveries(user.userId, id) : null;
+  const allowed = access ? canAccessDeliveries(user.userId, id, ctx) : null;
   if (!access || !allowed) return jsonError("Not found", 404);
 
   const rows = listDeliveriesForTrack(id);

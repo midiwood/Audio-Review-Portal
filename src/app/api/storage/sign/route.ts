@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import {
   canManageTrackMedia,
   createTrack,
@@ -61,18 +61,19 @@ export async function POST(request: Request) {
   if (!filename) return jsonError("Filename is required");
 
   const user = await getSessionUser();
+  const ctx = accessContextFor(user);
 
   if (kind === "version") {
     if (!user) return jsonError("Unauthorized", 401);
     const projectId = body.projectId?.trim() ?? "";
-    const access = getProjectAccess(projectId, user.userId);
+    const access = getProjectAccess(projectId, user.userId, ctx);
     if (!access) return jsonError("Not found", 404);
     if (!isAudioOrZip(filename, mimeType) && !mimeType.startsWith("audio/")) {
       return jsonError("Please upload an audio file");
     }
     let trackId = body.trackId?.trim() ?? "";
     if (trackId) {
-      const write = canManageTrackMedia(user.userId, trackId);
+      const write = canManageTrackMedia(user.userId, trackId, ctx);
       if (!write || write.project.id !== projectId) {
         return jsonError("Only the track owner can add versions", 403);
       }
@@ -97,7 +98,7 @@ export async function POST(request: Request) {
     if (!user) return jsonError("Unauthorized", 401);
     const trackId = body.trackId?.trim() ?? "";
     if (!trackId) return jsonError("Track is required");
-    const access = canManageTrackMedia(user.userId, trackId);
+    const access = canManageTrackMedia(user.userId, trackId, ctx);
     if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
     if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
     if (!isAudioOrZip(filename, mimeType)) return jsonError("Please upload audio or zip files");
@@ -114,7 +115,7 @@ export async function POST(request: Request) {
     if (!access) return jsonError("Not found", 404);
     const shared = isTrackSharedWithStudio(access.track, access.project);
     const token = body.token?.trim() ?? "";
-    const projectAccess = user ? getProjectAccess(access.project.id, user.userId) : null;
+    const projectAccess = user ? getProjectAccess(access.project.id, user.userId, ctx) : null;
     const isAdmin = projectAccess?.kind === "admin" && shared;
     const isComposer = projectAccess?.kind === "composer" && access.track.composerId === user?.userId;
     const isShare = token === access.project.shareToken && shared;
@@ -129,7 +130,7 @@ export async function POST(request: Request) {
 
   if (!user) return jsonError("Unauthorized", 401);
   const projectId = body.projectId?.trim() ?? "";
-  const access = getProjectAccess(projectId, user.userId);
+  const access = getProjectAccess(projectId, user.userId, ctx);
   if (!access) return jsonError("Not found", 404);
   if (!isSafeStoredKey(storedFilename)) return jsonError("Invalid storage key");
   if (!mimeType.includes("mpeg") && !mimeType.includes("mp3") && !/\.mp3$/i.test(filename)) {

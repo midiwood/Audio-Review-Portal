@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { canManageTrackMedia, createDelivery, isTrackApproved } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { isSafeStoredKey, isSpacesConfigured, spacesObjectExists } from "@/lib/spaces";
@@ -9,6 +9,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   if (!isSpacesConfigured()) return jsonError("DigitalOcean Spaces is not configured", 400);
 
   const body = (await request.json().catch(() => null)) as {
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   if (kind !== "final" && kind !== "stem") return jsonError("Kind must be final or stem");
   if (files.length === 0) return jsonError("Audio or zip files are required");
 
-  const access = canManageTrackMedia(user.userId, trackId);
+  const access = canManageTrackMedia(user.userId, trackId, ctx);
   if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
   if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
 

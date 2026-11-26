@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import {
   canManageTrackMedia,
   createTrack,
@@ -17,6 +17,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   if (!isSpacesConfigured()) return jsonError("DigitalOcean Spaces is not configured", 400);
 
   const body = (await request.json().catch(() => null)) as {
@@ -36,12 +37,12 @@ export async function POST(request: Request) {
   if (!projectId || !originalFilename || !storedFilename) return jsonError("Upload metadata is required");
   if (!isSafeStoredKey(storedFilename)) return jsonError("Invalid storage key");
 
-  const access = getProjectAccess(projectId, user.userId);
+  const access = getProjectAccess(projectId, user.userId, ctx);
   if (!access) return jsonError("Not found", 404);
 
   let trackId = body?.trackId?.trim() ?? "";
   if (trackId) {
-    const write = canManageTrackMedia(user.userId, trackId);
+    const write = canManageTrackMedia(user.userId, trackId, ctx);
     if (!write || write.project.id !== projectId) {
       return jsonError("Only the track owner can add versions", 403);
     }

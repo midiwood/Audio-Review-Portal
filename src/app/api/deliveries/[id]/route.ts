@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { canAccessDeliveries, canManageTrackMedia, deleteDelivery, getDeliveryAccess } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { removeStoredAudio } from "@/lib/playback";
@@ -9,9 +9,10 @@ export const runtime = "nodejs";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
   const access = getDeliveryAccess(id);
-  if (!access || !canAccessDeliveries(user.userId, access.track.id)) return jsonError("Not found", 404);
+  if (!access || !canAccessDeliveries(user.userId, access.track.id, ctx)) return jsonError("Not found", 404);
 
   try {
     return await redirectOrStreamStoredFile({
@@ -28,10 +29,11 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
   const access = getDeliveryAccess(id);
   if (!access) return jsonError("Not found", 404);
-  if (!canManageTrackMedia(user.userId, access.track.id)) {
+  if (!canManageTrackMedia(user.userId, access.track.id, ctx)) {
     return jsonError("Only the track owner can remove finals and stems", 403);
   }
   const storedFilename = deleteDelivery(id);

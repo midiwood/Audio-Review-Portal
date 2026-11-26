@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, homePathFor } from "@/lib/auth";
 import { LoginForm } from "./LoginForm";
 
 export default async function LoginPage() {
   const user = await getSessionUser();
-  if (user) redirect("/projects");
+  if (user) redirect(homePathFor(user));
 
   return (
     <div className="flex min-h-screen items-center justify-center px-4">

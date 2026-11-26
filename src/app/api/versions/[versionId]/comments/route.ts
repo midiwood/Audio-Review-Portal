@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { createComment, getComment, getProjectAccess, getVersionAccess, isTrackSharedWithStudio } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { notifyComment } from "@/lib/notify";
@@ -17,7 +17,8 @@ export async function POST(request: Request, context: { params: Promise<{ versio
   } | null;
 
   const user = await getSessionUser();
-  const projectAccess = user ? getProjectAccess(access.project.id, user.userId) : null;
+  const ctx = accessContextFor(user);
+  const projectAccess = user ? getProjectAccess(access.project.id, user.userId, ctx) : null;
   const shared = isTrackSharedWithStudio(access.track, access.project);
   const isAdmin = projectAccess?.kind === "admin" && shared;
   const isShare = body?.token === access.project.shareToken && shared;

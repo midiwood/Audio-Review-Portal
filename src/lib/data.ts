@@ -237,12 +237,20 @@ export function userIsSuperadmin(userId: string) {
   return Boolean(user && normalizeUserRole(user.role) === "superadmin");
 }
 
-export function getProjectAccess(projectId: string, userId: string): ProjectAccess | null {
+/** Site-wide project access — only when caller passes globalAdmin (superadmin Admin mode). */
+export type DataAccessContext = {
+  globalAdmin?: boolean;
+};
+
+export function getProjectAccess(
+  projectId: string,
+  userId: string,
+  ctx?: DataAccessContext,
+): ProjectAccess | null {
   const db = getDb();
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
   if (!project || project.deletedAt != null) return null;
-  // Superadmin has admin on every project.
-  if (userIsSuperadmin(userId)) return { kind: "admin", project };
+  if (ctx?.globalAdmin) return { kind: "admin", project };
   if (project.ownerId === userId) return { kind: "admin", project };
   if (userIsStaffOfLabel(userId, project.ownerId)) return { kind: "admin", project };
   const member = db
@@ -651,12 +659,12 @@ const studioVisibleTrack = sql`(
   )
 )`;
 
-export function listProjectsForUser(userId: string): ProjectListItem[] {
+export function listProjectsForUser(userId: string, ctx?: DataAccessContext): ProjectListItem[] {
   const db = getDb();
   const me = findUserById(userId);
   const myPlan = me ? normalizeAccountPlan(me.plan, me.subscribed) : "free";
   const staffLabelId = myPlan === "staff" ? me?.labelId ?? null : null;
-  const asSuperadmin = userIsSuperadmin(userId);
+  const asSuperadmin = Boolean(ctx?.globalAdmin);
 
   const projectListSelect = {
     id: projects.id,
@@ -778,11 +786,11 @@ export function listProjectsForUser(userId: string): ProjectListItem[] {
 }
 
 /** Tracks the user can open — owned projects (studio-visible) plus their own composer tracks on shared projects. */
-export function listTracksForUser(userId: string): LibraryTrackDto[] {
+export function listTracksForUser(userId: string, ctx?: DataAccessContext): LibraryTrackDto[] {
   const db = getDb();
   const me = findUserById(userId);
   const myPlan = me ? normalizeAccountPlan(me.plan, me.subscribed) : "free";
-  const asSuperadmin = userIsSuperadmin(userId);
+  const asSuperadmin = Boolean(ctx?.globalAdmin);
   const feedOwnerIds =
     myPlan === "staff" && me?.labelId ? [userId, me.labelId] : [userId];
 
@@ -1169,8 +1177,8 @@ export function restoreUser(userId: string): { ok: true; user: ReturnType<typeof
   return { ok: true, user: toProfileDto(restored) };
 }
 
-export function listArchivedProjectsForOwner(ownerId: string): ProjectListItem[] {
-  const asSuperadmin = userIsSuperadmin(ownerId);
+export function listArchivedProjectsForOwner(ownerId: string, ctx?: DataAccessContext): ProjectListItem[] {
+  const asSuperadmin = Boolean(ctx?.globalAdmin);
   const rows = getDb()
     .select({
       id: projects.id,
@@ -1340,10 +1348,14 @@ export function isTrackOwner(
 }
 
 /** Delete, restore, and permanently remove archived tracks. */
-export function canOwnTrack(userId: string, trackId: string, options?: { includeArchived?: boolean }) {
+export function canOwnTrack(
+  userId: string,
+  trackId: string,
+  options?: { includeArchived?: boolean; globalAdmin?: boolean },
+) {
   const access = getTrackAccess(trackId, options);
   if (!access) return null;
-  if (userIsSuperadmin(userId)) return access;
+  if (options?.globalAdmin) return access;
   if (isTrackOwner(userId, access.track, access.project)) return access;
   const isStudioTrack =
     !access.track.composerId || access.track.composerId === access.project.ownerId;
@@ -1352,26 +1364,32 @@ export function canOwnTrack(userId: string, trackId: string, options?: { include
 }
 
 /** Only the track owner (composer, or admin on studio-owned tracks). */
-export function canWriteTrack(userId: string, trackId: string) {
-  return canManageTrackMedia(userId, trackId);
+export function canWriteTrack(
+  userId: string,
+  trackId: string,
+  options?: { includeArchived?: boolean; globalAdmin?: boolean },
+) {
+  return canManageTrackMedia(userId, trackId, options);
 }
 
 /** Only the track's composer can add versions or Apple Music references. Admin may do so only on studio-owned tracks. */
 export function canManageTrackMedia(
   userId: string,
   trackId: string,
-  options?: { includeArchived?: boolean },
+  options?: { includeArchived?: boolean; globalAdmin?: boolean },
 ) {
   const access = getTrackAccess(trackId, options);
   if (!access) return null;
   if (!options?.includeArchived && access.track.deletedAt != null) return null;
-  if (userIsSuperadmin(userId)) return { ...access, kind: "admin" as const };
+  if (options?.globalAdmin) return { ...access, kind: "admin" as const };
   const mediaOwner = access.track.composerId ?? access.project.ownerId;
   const isStudioTrack = !access.track.composerId || access.track.composerId === access.project.ownerId;
   const isLabelStaffAdmin = isStudioTrack && userIsStaffOfLabel(userId, access.project.ownerId);
   if (mediaOwner !== userId && !isLabelStaffAdmin) return null;
   if (access.project.ownerId === userId || isLabelStaffAdmin) return { ...access, kind: "admin" as const };
-  const member = getProjectAccess(access.project.id, userId);
+  const member = getProjectAccess(access.project.id, userId, {
+    globalAdmin: options?.globalAdmin,
+  });
   if (member?.kind === "composer") return { ...access, kind: "composer" as const };
   return null;
 }
@@ -1401,10 +1419,10 @@ export function approveVersion(versionId: string) {
   return getVersion(versionId)!;
 }
 
-export function canAccessDeliveries(userId: string, trackId: string) {
+export function canAccessDeliveries(userId: string, trackId: string, ctx?: DataAccessContext) {
   const access = getTrackAccess(trackId);
   if (!access) return null;
-  const projectAccess = getProjectAccess(access.project.id, userId);
+  const projectAccess = getProjectAccess(access.project.id, userId, ctx);
   if (!projectAccess) return null;
   if (projectAccess.kind === "admin") return { ...access, kind: "admin" as const };
   if (access.track.composerId === userId) return { ...access, kind: "composer" as const };
@@ -1813,10 +1831,10 @@ export function deleteReference(id: string) {
   return row;
 }
 
-export function projectOwnedBy(projectId: string, userId: string) {
+export function projectOwnedBy(projectId: string, userId: string, ctx?: DataAccessContext) {
   const project = getDb().select().from(projects).where(eq(projects.id, projectId)).get() ?? null;
   if (!project) return null;
-  if (userIsSuperadmin(userId)) return project;
+  if (ctx?.globalAdmin) return project;
   if (project.ownerId === userId) return project;
   if (userIsStaffOfLabel(userId, project.ownerId)) return project;
   return null;

@@ -10,7 +10,10 @@ export type VersionStatus = (typeof VERSION_STATUSES)[number];
 export type UserRole = "superadmin" | "member";
 /** Account plan for members. Superadmin is role-based, not a plan. */
 export type AccountPlan = "free" | "subscriber" | "label" | "staff";
+/** Per-project access in the review workspace. */
 export type WorkspaceMode = "admin" | "composer" | "reviewer";
+/** Superadmin shell: site Admin dashboard vs own Label app. */
+export type SuperadminWorkspaceMode = "admin" | "label";
 export type PlanLabel = "Superadmin" | "Subscriber" | "Label" | "Staff" | "Free member";
 
 /** Enriched row for the superadmin users dashboard. */

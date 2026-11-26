@@ -1,11 +1,12 @@
-import { canCreateProjects, getSessionUser, projectOwnerIdFor } from "@/lib/auth";
+import { canCreateProjects, getSessionUser, projectOwnerIdFor, accessContextFor } from "@/lib/auth";
 import { createProject, listProjectsForUser } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
-  return Response.json({ projects: listProjectsForUser(user.userId) });
+  const ctx = accessContextFor(user);
+  return Response.json({ projects: listProjectsForUser(user.userId, ctx) });
 }
 
 export async function POST(request: Request) {

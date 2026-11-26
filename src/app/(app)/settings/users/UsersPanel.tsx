@@ -174,9 +174,10 @@ export function UsersPanel({
       bits.push(user.labelAccountName ? `Staff of ${user.labelAccountName}` : "Staff (no label)");
       bits.push(`${user.ownedProjectCount + user.memberProjectCount} projects`);
     } else if (user.role === "superadmin") {
-      bits.push("Full access");
-      if (user.labelName) bits.push(user.labelName);
-      if (user.staffCount) bits.push(`${user.staffCount} staff`);
+      bits.push("Site admin");
+      if (user.labelName) bits.push(`Label: ${user.labelName}`);
+      bits.push(`${user.staffCount} staff`);
+      bits.push(`${user.ownedProjectCount} project${user.ownedProjectCount === 1 ? "" : "s"}`);
     } else if (user.plan === "subscriber") {
       bits.push(`${user.ownedProjectCount} owned`);
       if (user.memberProjectCount) bits.push(`${user.memberProjectCount} shared`);

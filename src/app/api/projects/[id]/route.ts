@@ -1,12 +1,13 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { archiveProject, getProjectAccess, getProjectById, updateProject } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
-  const access = getProjectAccess(id, user.userId);
+  const access = getProjectAccess(id, user.userId, ctx);
   if (!access) return jsonError("Not found", 404);
   const project = getProjectById(id, {
     kind: access.kind,
@@ -22,8 +23,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
-  const access = getProjectAccess(id, user.userId);
+  const access = getProjectAccess(id, user.userId, ctx);
   if (access?.kind !== "admin") return jsonError("Not found", 404);
   const body = (await request.json().catch(() => null)) as { name?: string; notes?: string } | null;
   if (body?.name !== undefined && !body.name.trim()) return jsonError("Name is required");
@@ -34,8 +36,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
   const { id } = await context.params;
-  const access = getProjectAccess(id, user.userId);
+  const access = getProjectAccess(id, user.userId, ctx);
   if (access?.kind !== "admin") return jsonError("Not found", 404);
   const project = archiveProject(id);
   if (!project) return jsonError("Project not found", 404);

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import {
   canManageTrackMedia,
   createTrack,
@@ -21,6 +21,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
 
   const form = await request.formData();
   const file = form.get("file");
@@ -34,12 +35,12 @@ export async function POST(request: Request) {
     return jsonError("Please upload an audio file");
   }
 
-  const access = getProjectAccess(projectId, user.userId);
+  const access = getProjectAccess(projectId, user.userId, ctx);
   if (!access) return jsonError("Not found", 404);
 
   let trackId = existingTrackId;
   if (trackId) {
-    const write = canManageTrackMedia(user.userId, trackId);
+    const write = canManageTrackMedia(user.userId, trackId, ctx);
     if (!write || write.project.id !== projectId) {
       return jsonError("Only the track owner can add versions", 403);
     }

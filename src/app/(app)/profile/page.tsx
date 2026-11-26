@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { hasLabelOrgPowers, isSuperadmin, isSuperadminLabelMode, requireUser } from "@/lib/auth";
 import { findUserById, toProfileDto } from "@/lib/data";
 import { ProfileForm } from "./ProfileForm";
 
@@ -22,16 +22,24 @@ export default async function ProfilePage() {
           Free plan — join shared projects and upload. Creating projects needs a subscription.
         </p>
       )}
-      {profile.role === "superadmin" && (
+      {isSuperadmin(session) && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
-          Superadmin — full access. Set label name, logo, and staff from the{" "}
-          <a href="/staff" className="text-brass hover:underline">
-            Label
-          </a>{" "}
-          page. This profile stays personal.
+          Superadmin — use the sidebar to switch between Admin (site users and settings) and Label
+          (your record label).
+          {isSuperadminLabelMode(session) ? (
+            <>
+              {" "}
+              Branding and staff are on the{" "}
+              <a href="/staff" className="text-brass hover:underline">
+                Label
+              </a>{" "}
+              page.
+            </>
+          ) : null}{" "}
+          This profile stays personal.
         </p>
       )}
-      {profile.plan === "label" && (
+      {profile.plan === "label" && !isSuperadmin(session) && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
           Label plan — set your label name and logo, and manage staff, from the{" "}
           <a href="/staff" className="text-brass hover:underline">
@@ -42,7 +50,13 @@ export default async function ProfilePage() {
       )}
       {profile.plan === "staff" && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
-          Staff — you can open and create projects on your label&apos;s feed.
+          Staff — you can open and create projects on your label&apos;s feed. Label branding is
+          managed by the label account.
+        </p>
+      )}
+      {profile.plan === "subscriber" && profile.role === "member" && !hasLabelOrgPowers(session) && (
+        <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
+          Subscriber — create projects, invite composers, and share review links.
         </p>
       )}
       <ProfileForm initial={profile} />

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { canManageTrackMedia, createDelivery, isTrackApproved } from "@/lib/data";
 import { extensionFor } from "@/lib/format";
 import { jsonError } from "@/lib/http";
@@ -22,6 +22,7 @@ function isAllowedFile(file: File) {
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
 
   const form = await request.formData();
   const trackId = String(form.get("trackId") ?? "").trim();
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
   if (!trackId) return jsonError("Track is required");
   if (kind !== "final" && kind !== "stem") return jsonError("Kind must be final or stem");
 
-  const access = canManageTrackMedia(user.userId, trackId);
+  const access = canManageTrackMedia(user.userId, trackId, ctx);
   if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
   if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
 

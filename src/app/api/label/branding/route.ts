@@ -1,4 +1,4 @@
-import { getSessionUser, isLabelAccount } from "@/lib/auth";
+import { getSessionUser, hasLabelOrgPowers } from "@/lib/auth";
 import { saveOptionalAvatar, removeAvatarFile } from "@/lib/avatar-server";
 import { findUserById, updateLabelBranding } from "@/lib/data";
 import { jsonError } from "@/lib/http";
@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export async function PATCH(request: Request) {
   const session = await getSessionUser();
   if (!session) return jsonError("Unauthorized", 401);
-  if (!isLabelAccount(session)) return jsonError("Only label accounts can edit branding", 403);
+  if (!hasLabelOrgPowers(session)) return jsonError("Only label accounts can edit branding", 403);
 
   const form = await request.formData();
   const labelName = String(form.get("labelName") ?? "");

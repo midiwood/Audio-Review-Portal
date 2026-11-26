@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { accessContextFor, getSessionUser, type AccessContext } from "@/lib/auth";
 import { getProjectAccess, getVersionAccess, isTrackSharedWithStudio } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { markPlaybackReady, playbackSidecarName, savePlaybackSidecar } from "@/lib/playback";
@@ -7,10 +7,15 @@ import { redirectOrStreamStoredFile } from "@/lib/stored-audio";
 
 export const runtime = "nodejs";
 
-function authorizeAudio(access: NonNullable<ReturnType<typeof getVersionAccess>>, token: string | null, userId: string | undefined) {
+function authorizeAudio(
+  access: NonNullable<ReturnType<typeof getVersionAccess>>,
+  token: string | null,
+  userId: string | undefined,
+  ctx: AccessContext,
+) {
   const shared = isTrackSharedWithStudio(access.track, access.project);
   const isShare = token === access.project.shareToken && shared;
-  const projectAccess = userId ? getProjectAccess(access.project.id, userId) : null;
+  const projectAccess = userId ? getProjectAccess(access.project.id, userId, ctx) : null;
   const isAdmin = projectAccess?.kind === "admin" && shared;
   const isComposer = projectAccess?.kind === "composer" && access.track.composerId === userId;
   return isAdmin || isComposer || isShare;
@@ -24,7 +29,8 @@ export async function GET(request: Request, context: { params: Promise<{ version
   const url = new URL(request.url);
   const token = url.searchParams.get("token");
   const user = await getSessionUser();
-  if (!authorizeAudio(access, token, user?.userId)) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
+  if (!authorizeAudio(access, token, user?.userId, ctx)) return jsonError("Unauthorized", 401);
 
   try {
     const download = url.searchParams.get("download") === "1";
@@ -56,7 +62,8 @@ export async function POST(request: Request, context: { params: Promise<{ versio
   if (contentType.includes("application/json")) {
     const body = (await request.json().catch(() => null)) as { token?: string; storedFilename?: string } | null;
     const user = await getSessionUser();
-    if (!authorizeAudio(access, body?.token ?? null, user?.userId)) return jsonError("Unauthorized", 401);
+    const ctx = accessContextFor(user);
+    if (!authorizeAudio(access, body?.token ?? null, user?.userId, ctx)) return jsonError("Unauthorized", 401);
     const key = body?.storedFilename?.trim() || playbackSidecarName(access.version.storedFilename);
     if (key !== playbackSidecarName(access.version.storedFilename) || !isSafeStoredKey(key)) {
       return jsonError("Invalid playback key");
@@ -71,7 +78,8 @@ export async function POST(request: Request, context: { params: Promise<{ versio
   const form = await request.formData();
   const token = String(form.get("token") ?? "") || new URL(request.url).searchParams.get("token");
   const user = await getSessionUser();
-  if (!authorizeAudio(access, token, user?.userId)) return jsonError("Unauthorized", 401);
+  const ctx = accessContextFor(user);
+  if (!authorizeAudio(access, token, user?.userId, ctx)) return jsonError("Unauthorized", 401);
 
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) return jsonError("MP3 file is required");

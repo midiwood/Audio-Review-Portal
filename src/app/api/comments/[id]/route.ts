@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import {
   canManageTrackMedia,
   deleteComment,
@@ -38,11 +38,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   } | null;
 
   const user = await getSessionUser();
+  const ctx = accessContextFor(user);
 
   if (typeof body?.resolved === "boolean") {
-    const projectAccess = user ? getProjectAccess(access.project.id, user.userId) : null;
+    const projectAccess = user ? getProjectAccess(access.project.id, user.userId, ctx) : null;
     const isAdmin = projectAccess?.kind === "admin";
-    const isOwner = user ? Boolean(canManageTrackMedia(user.userId, access.track.id)) : false;
+    const isOwner = user ? Boolean(canManageTrackMedia(user.userId, access.track.id, ctx)) : false;
     if (!user || (!isAdmin && !isOwner)) {
       return jsonError("Only the studio or track owner can mark comments done", 403);
     }

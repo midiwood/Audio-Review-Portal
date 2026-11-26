@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, accessContextFor } from "@/lib/auth";
 import { canManageTrackMedia, getProjectAccess, getVersionAccess, isTrackApproved, isTrackSharedWithStudio } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import {
@@ -20,6 +20,7 @@ async function assertCanUploadKey(
   user: Awaited<ReturnType<typeof getSessionUser>>,
   key: string,
   meta: { projectId?: string; trackId?: string; versionId?: string; token?: string },
+  ctx: { globalAdmin?: boolean },
 ) {
   if (!isSafeStoredKey(key)) return jsonError("Invalid storage key");
   if (key.endsWith(".play.mp3")) {
@@ -28,7 +29,7 @@ async function assertCanUploadKey(
       const access = getVersionAccess(versionId);
       if (!access) return jsonError("Not found", 404);
       const shared = isTrackSharedWithStudio(access.track, access.project);
-      const projectAccess = user ? getProjectAccess(access.project.id, user.userId) : null;
+      const projectAccess = user ? getProjectAccess(access.project.id, user.userId, ctx) : null;
       const isAdmin = projectAccess?.kind === "admin" && shared;
       const isComposer = projectAccess?.kind === "composer" && access.track.composerId === user?.userId;
       const isShare = meta.token === access.project.shareToken && shared;
@@ -37,13 +38,13 @@ async function assertCanUploadKey(
     }
     if (!user) return jsonError("Unauthorized", 401);
     const projectId = meta.projectId?.trim() ?? "";
-    const access = getProjectAccess(projectId, user.userId);
+    const access = getProjectAccess(projectId, user.userId, ctx);
     if (!access) return jsonError("Not found", 404);
     return null;
   }
   if (!user) return jsonError("Unauthorized", 401);
   if (meta.trackId) {
-    const write = canManageTrackMedia(user.userId, meta.trackId);
+    const write = canManageTrackMedia(user.userId, meta.trackId, ctx);
     if (!write) return jsonError("Forbidden", 403);
     if (!isTrackApproved(meta.trackId) && meta.projectId) {
       /* version upload on track */
@@ -51,18 +52,19 @@ async function assertCanUploadKey(
     return null;
   }
   const projectId = meta.projectId?.trim() ?? "";
-  if (!projectId || !getProjectAccess(projectId, user.userId)) return jsonError("Not found", 404);
+  if (!projectId || !getProjectAccess(projectId, user.userId, ctx)) return jsonError("Not found", 404);
   return null;
 }
 
 export async function POST(request: Request) {
   if (!isSpacesConfigured()) return jsonError("DigitalOcean Spaces is not configured", 400);
   const user = await getSessionUser();
+  const ctx = accessContextFor(user);
   const body = (await request.json().catch(() => null)) as Body | null;
   if (!body?.action) return jsonError("Invalid request");
 
   if (body.action === "start") {
-    const denied = await assertCanUploadKey(user, body.key, body);
+    const denied = await assertCanUploadKey(user, body.key, body, ctx);
     if (denied) return denied;
     try {
       const started = await startMultipartUpload(body.key, body.contentType);

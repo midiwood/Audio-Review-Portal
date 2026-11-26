@@ -1,4 +1,4 @@
-import { getSessionUser, isLabelAccount } from "@/lib/auth";
+import { getSessionUser, hasLabelOrgPowers } from "@/lib/auth";
 import {
   addStaffToLabel,
   ensureStaffInviteToken,
@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
-  if (!isLabelAccount(user)) return jsonError("Only label accounts manage staff", 403);
+  if (!hasLabelOrgPowers(user)) return jsonError("Only label accounts manage staff", 403);
 
   ensureStaffInviteToken(user.userId);
   const profile = findUserById(user.userId);
@@ -29,7 +29,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
-  if (!isLabelAccount(user)) return jsonError("Only label accounts manage staff", 403);
+  if (!hasLabelOrgPowers(user)) return jsonError("Only label accounts manage staff", 403);
 
   const body = (await request.json().catch(() => null)) as { userId?: string } | null;
   const userId = body?.userId?.trim();
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const user = await getSessionUser();
   if (!user) return jsonError("Unauthorized", 401);
-  if (!isLabelAccount(user)) return jsonError("Only label accounts manage staff", 403);
+  if (!hasLabelOrgPowers(user)) return jsonError("Only label accounts manage staff", 403);
 
   const body = (await request.json().catch(() => null)) as { userId?: string } | null;
   const userId = body?.userId?.trim();

@@ -25,7 +25,7 @@ export function LoginForm() {
           }),
         });
         const raw = await res.text();
-        let json: { error?: string; ok?: boolean } = {};
+        let json: { error?: string; ok?: boolean; role?: string } = {};
         try {
           json = raw ? JSON.parse(raw) : {};
         } catch {
@@ -36,7 +36,8 @@ export function LoginForm() {
           setError(json.error ?? "Could not sign in");
           return;
         }
-        router.push("/projects");
+        const role = json.role === "admin" ? "superadmin" : json.role;
+        router.push(role === "superadmin" ? "/settings/users" : "/projects");
         router.refresh();
       }}
     >

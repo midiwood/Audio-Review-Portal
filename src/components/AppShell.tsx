@@ -6,11 +6,13 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppShellNavProvider } from "@/components/AppShellNav";
 import { LogoutButton } from "@/components/LogoutButton";
 import { NotificationBell } from "@/components/NotificationBell";
+import { WorkspaceModeSwitch } from "@/components/WorkspaceModeSwitch";
+import type { SuperadminWorkspaceMode } from "@/lib/types";
 
 const SETTINGS_LINKS = [
+  { href: "/settings/users", label: "Users" },
   { href: "/settings/storage", label: "Storage" },
   { href: "/settings/email", label: "Email" },
-  { href: "/settings/users", label: "Users" },
 ] as const;
 
 function navClass(active: boolean) {
@@ -26,6 +28,9 @@ export function AppShell({
   orgName = null,
   showSettings,
   showStaff = false,
+  workspaceMode = null,
+  appVersion,
+  appEnvLabel,
   children,
 }: {
   name: string;
@@ -35,6 +40,11 @@ export function AppShell({
   orgName?: string | null;
   showSettings: boolean;
   showStaff?: boolean;
+  /** Superadmin mode switch; null for non-superadmins. */
+  workspaceMode?: SuperadminWorkspaceMode | null;
+  appVersion: string;
+  /** e.g. Dev / Live */
+  appEnvLabel: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -45,6 +55,7 @@ export function AppShell({
   const inStaff = pathname.startsWith("/staff");
   const inProjectsNav = pathname === "/projects" || isWorkspace;
   const openNav = useCallback(() => setOpen(true), []);
+  const homeHref = showSettings ? "/settings/users" : "/projects";
 
   useEffect(() => {
     setOpen(false);
@@ -52,7 +63,7 @@ export function AppShell({
 
   const initial = name.slice(0, 1).toUpperCase();
   const brand = (
-    <Link href="/projects" className="flex min-w-0 items-center gap-2.5">
+    <Link href={homeHref} className="flex min-w-0 items-center gap-2.5">
       {orgLogoUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -81,25 +92,20 @@ export function AppShell({
         <div className="mt-4">
           <NotificationBell align="left" />
         </div>
+        {workspaceMode ? (
+          <div className="mt-3">
+            <p className="type-section mb-1.5">
+              {workspaceMode === "admin" ? "Admin mode" : "Label mode"}
+            </p>
+            <WorkspaceModeSwitch mode={workspaceMode} />
+          </div>
+        ) : null}
       </div>
 
       <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-        <Link
-          href="/projects"
-          className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff)}`}
-        >
-          Projects
-        </Link>
-
-        {showStaff && (
-          <Link href="/staff" className={`type-ui rounded-md px-3 py-2 ${navClass(inStaff)}`}>
-            Label
-          </Link>
-        )}
-
-        {showSettings && (
-          <div className="mt-4 space-y-1">
-            <p className="type-section px-3">Settings</p>
+        {showSettings ? (
+          <>
+            <p className="type-section px-3">Site admin</p>
             {SETTINGS_LINKS.map((item) => (
               <Link
                 key={item.href}
@@ -109,11 +115,32 @@ export function AppShell({
                 {item.label}
               </Link>
             ))}
-          </div>
+            <Link
+              href="/projects"
+              className={`type-ui mt-4 rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount)}`}
+            >
+              All projects
+            </Link>
+          </>
+        ) : (
+          <>
+            <Link
+              href="/projects"
+              className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff)}`}
+            >
+              Projects
+            </Link>
+
+            {showStaff && (
+              <Link href="/staff" className={`type-ui rounded-md px-3 py-2 ${navClass(inStaff)}`}>
+                Label
+              </Link>
+            )}
+          </>
         )}
       </nav>
 
-      <div className="mt-auto flex h-[72px] flex-col justify-center gap-0.5 border-t border-line px-3">
+      <div className="mt-auto border-t border-line px-3 py-3">
         <Link
           href="/profile"
           className={`type-ui flex items-center gap-2.5 rounded-md px-3 py-1.5 ${navClass(inAccount)}`}
@@ -131,6 +158,9 @@ export function AppShell({
         <div className="px-3">
           <LogoutButton />
         </div>
+        <p className="mt-2 px-3 text-[10px] uppercase tracking-wide text-mute/70">
+          v{appVersion} · {appEnvLabel}
+        </p>
       </div>
     </div>
   );

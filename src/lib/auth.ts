@@ -2,7 +2,9 @@ import { getIronSession, type SessionOptions } from "iron-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { findUserById, normalizeAccountPlan, normalizeUserRole } from "@/lib/data";
-import type { AccountPlan, PlanLabel, UserRole } from "@/lib/types";
+import type { AccountPlan, PlanLabel, SuperadminWorkspaceMode, UserRole } from "@/lib/types";
+
+export type WorkspaceMode = SuperadminWorkspaceMode;
 
 export type SessionUser = {
   userId: string;
@@ -13,10 +15,21 @@ export type SessionUser = {
   /** Set for staff — the label account that owns the project feed. */
   labelId: string | null;
   subscribed: boolean;
+  /**
+   * Superadmin only: Admin = site dashboard + any project;
+   * Label = own record label only. Non-superadmins always get "label" (unused).
+   */
+  workspaceMode: SuperadminWorkspaceMode;
+};
+
+/** Passed into data helpers so global admin bypass is session-mode-aware. */
+export type AccessContext = {
+  globalAdmin?: boolean;
 };
 
 type SessionData = {
   userId: string;
+  workspaceMode?: SuperadminWorkspaceMode;
 };
 
 export function getSessionOptions(): SessionOptions {
@@ -40,14 +53,31 @@ export function isSuperadmin(user: Pick<SessionUser, "role">) {
   return user.role === "superadmin";
 }
 
+export function isSuperadminAdminMode(user: Pick<SessionUser, "role" | "workspaceMode">) {
+  return user.role === "superadmin" && user.workspaceMode === "admin";
+}
+
+export function isSuperadminLabelMode(user: Pick<SessionUser, "role" | "workspaceMode">) {
+  return user.role === "superadmin" && user.workspaceMode === "label";
+}
+
 export function canCreateProjects(user: Pick<SessionUser, "role" | "plan" | "subscribed">) {
   if (user.role === "superadmin") return true;
   return user.plan === "subscriber" || user.plan === "label" || user.plan === "staff" || user.subscribed;
 }
 
-/** Label accounts, and superadmins, who keep label branding and staff on their own account. */
-export function isLabelAccount(user: Pick<SessionUser, "plan" | "role">) {
-  return user.plan === "label" || user.role === "superadmin";
+/**
+ * Own-label org powers: branding, staff, Label nav.
+ * Superadmin only while in Label mode; Label plan always.
+ */
+export function hasLabelOrgPowers(user: Pick<SessionUser, "plan" | "role" | "workspaceMode">) {
+  if (user.plan === "label") return true;
+  return isSuperadminLabelMode(user);
+}
+
+/** @deprecated Prefer hasLabelOrgPowers — kept as alias during migration. */
+export function isLabelAccount(user: Pick<SessionUser, "plan" | "role" | "workspaceMode">) {
+  return hasLabelOrgPowers(user);
 }
 
 export function isLabelStaff(user: Pick<SessionUser, "plan" | "labelId">) {
@@ -58,6 +88,13 @@ export function isLabelStaff(user: Pick<SessionUser, "plan" | "labelId">) {
 export function projectOwnerIdFor(user: Pick<SessionUser, "userId" | "plan" | "labelId">) {
   if (user.plan === "staff" && user.labelId) return user.labelId;
   return user.userId;
+}
+
+export function accessContextFor(
+  user: Pick<SessionUser, "role" | "workspaceMode"> | null | undefined,
+): AccessContext {
+  if (!user) return {};
+  return { globalAdmin: isSuperadminAdminMode(user) };
 }
 
 export function planLabel(user: Pick<SessionUser, "role" | "plan" | "subscribed">): PlanLabel {
@@ -79,6 +116,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!user) return null;
   const role = normalizeUserRole(user.role);
   const plan = role === "superadmin" ? ("subscriber" as const) : normalizeAccountPlan(user.plan, user.subscribed);
+  const workspaceMode: SuperadminWorkspaceMode =
+    role === "superadmin" ? (session.workspaceMode === "label" ? "label" : "admin") : "label";
   return {
     userId: user.id,
     email: user.email,
@@ -87,6 +126,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     plan,
     labelId: plan === "staff" ? user.labelId ?? null : null,
     subscribed: plan !== "free" || role === "superadmin",
+    workspaceMode,
   };
 }
 
@@ -102,8 +142,36 @@ export async function requireSuperadmin(): Promise<SessionUser> {
   return user;
 }
 
+/** Site admin dashboard — Superadmin in Admin mode only. */
+export async function requireSuperadminAdmin(): Promise<SessionUser> {
+  const user = await requireSuperadmin();
+  if (!isSuperadminAdminMode(user)) redirect("/projects");
+  return user;
+}
+
+export function homePathFor(user: SessionUser) {
+  if (isSuperadminAdminMode(user)) return "/settings/users";
+  return "/projects";
+}
+
 export async function saveLogin(userId: string) {
   const session = await getSession();
   session.userId = userId;
+  const user = findUserById(userId);
+  if (user && normalizeUserRole(user.role) === "superadmin") {
+    session.workspaceMode = "admin";
+  } else {
+    delete session.workspaceMode;
+  }
   await session.save();
+}
+
+export async function setWorkspaceMode(mode: WorkspaceMode) {
+  const session = await getSession();
+  if (!session.userId) return false;
+  const user = findUserById(session.userId);
+  if (!user || normalizeUserRole(user.role) !== "superadmin") return false;
+  session.workspaceMode = mode;
+  await session.save();
+  return true;
 }

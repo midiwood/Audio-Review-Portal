@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { isLabelAccount, requireUser } from "@/lib/auth";
+import { hasLabelOrgPowers, isSuperadminAdminMode, requireUser } from "@/lib/auth";
 import { ensureStaffInviteToken, findUserById, labelDisplayName, toProfileDto } from "@/lib/data";
 import { LabelBrandingForm } from "./LabelBrandingForm";
 import { StaffPanel } from "./StaffPanel";
@@ -8,7 +8,8 @@ export const dynamic = "force-dynamic";
 
 export default async function StaffPage() {
   const session = await requireUser();
-  if (!isLabelAccount(session)) redirect("/projects");
+  if (isSuperadminAdminMode(session)) redirect("/settings/users");
+  if (!hasLabelOrgPowers(session)) redirect("/projects");
 
   ensureStaffInviteToken(session.userId);
   const row = findUserById(session.userId);

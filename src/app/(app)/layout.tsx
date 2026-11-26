@@ -1,9 +1,22 @@
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
-import { isLabelAccount, isSuperadmin, requireUser } from "@/lib/auth";
+import {
+  hasLabelOrgPowers,
+  isSuperadmin,
+  isSuperadminAdminMode,
+  requireUser,
+} from "@/lib/auth";
 import { findUserById, labelDisplayName, toProfileDto } from "@/lib/data";
+import packageJson from "../../../package.json";
 
 export const dynamic = "force-dynamic";
+
+function appEnvLabel() {
+  const explicit = (process.env.APP_ENV ?? "").trim().toLowerCase();
+  if (explicit === "live" || explicit === "production" || explicit === "prod") return "Live";
+  if (explicit === "dev" || explicit === "development" || explicit === "local") return "Dev";
+  return process.env.NODE_ENV === "production" ? "Live" : "Dev";
+}
 
 export default async function AuthenticatedLayout({ children }: { children: ReactNode }) {
   const session = await requireUser();
@@ -12,7 +25,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
 
   let orgLogoUrl: string | null = null;
   let orgName: string | null = null;
-  if (isLabelAccount(session) && row) {
+  if (hasLabelOrgPowers(session) && row) {
     orgLogoUrl = profile?.labelLogoUrl ?? null;
     orgName = labelDisplayName(row);
   } else if (session.plan === "staff" && session.labelId) {
@@ -24,14 +37,19 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     }
   }
 
+  const adminMode = isSuperadminAdminMode(session);
+
   return (
     <AppShell
       name={session.name}
       avatarUrl={profile?.avatarUrl ?? null}
-      orgLogoUrl={orgLogoUrl}
-      orgName={orgName}
-      showSettings={isSuperadmin(session)}
-      showStaff={isLabelAccount(session)}
+      orgLogoUrl={adminMode ? null : orgLogoUrl}
+      orgName={adminMode ? null : orgName}
+      showSettings={adminMode}
+      showStaff={hasLabelOrgPowers(session)}
+      workspaceMode={isSuperadmin(session) ? session.workspaceMode : null}
+      appVersion={packageJson.version}
+      appEnvLabel={appEnvLabel()}
     >
       {children}
     </AppShell>
