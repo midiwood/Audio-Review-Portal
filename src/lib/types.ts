@@ -82,6 +82,14 @@ export type ComposerDto = {
   avatarUrl: string | null;
 };
 
+/** People invited onto any project owned by a label / subscriber feed. */
+export type InviteCirclePersonDto = ComposerDto & {
+  plan: AccountPlan;
+  planLabel: PlanLabel;
+  projectCount: number;
+  projectNames: string[];
+};
+
 export type DeliveryKind = "final" | "stem";
 
 export type DeliveryDto = {

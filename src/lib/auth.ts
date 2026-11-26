@@ -66,6 +66,12 @@ export function canCreateProjects(user: Pick<SessionUser, "role" | "plan" | "sub
   return user.plan === "subscriber" || user.plan === "label" || user.plan === "staff" || user.subscribed;
 }
 
+/** Label / subscriber / staff invite circle (not the site-admin Users dashboard). */
+export function canViewInviteCircle(user: Pick<SessionUser, "role" | "plan" | "subscribed" | "workspaceMode">) {
+  if (isSuperadminAdminMode(user)) return false;
+  return canCreateProjects(user);
+}
+
 /**
  * Own-label org powers: branding, staff, Label nav.
  * Superadmin only while in Label mode; Label plan always.

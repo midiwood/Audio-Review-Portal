@@ -341,44 +341,105 @@ export function updateLabelBranding(
   return toProfileDto(updateUser(labelId, updates));
 }
 
+export type InviteCirclePerson = ComposerDto & {
+  plan: AccountPlan;
+  planLabel: PlanLabel;
+  projectCount: number;
+  projectNames: string[];
+};
+
 /**
- * People this studio can re-add: members of any project the owner runs
- * (including trashed ones), minus anyone already on this project.
+ * Everyone invited onto any project owned by this account (label / subscriber feed).
+ * Includes memberships on trashed projects so the circle is not lost.
+ */
+export function listInviteCircleForOwner(ownerId: string): InviteCirclePerson[] {
+  const db = getDb();
+  const rows = db
+    .select({
+      user: users,
+      projectId: projects.id,
+      projectName: projects.name,
+      projectDeletedAt: projects.deletedAt,
+    })
+    .from(projectMembers)
+    .innerJoin(projects, eq(projects.id, projectMembers.projectId))
+    .innerJoin(users, eq(users.id, projectMembers.userId))
+    .where(
+      and(
+        eq(projects.ownerId, ownerId),
+        ne(users.id, ownerId),
+        isNull(users.deletedAt),
+      ),
+    )
+    .orderBy(users.name, users.email, projects.name)
+    .all();
+
+  const byId = new Map<
+    string,
+    {
+      user: (typeof users.$inferSelect);
+      projects: Map<string, { name: string; active: boolean }>;
+    }
+  >();
+
+  for (const row of rows) {
+    let entry = byId.get(row.user.id);
+    if (!entry) {
+      entry = { user: row.user, projects: new Map() };
+      byId.set(row.user.id, entry);
+    }
+    if (!entry.projects.has(row.projectId)) {
+      entry.projects.set(row.projectId, {
+        name: row.projectName,
+        active: row.projectDeletedAt == null,
+      });
+    }
+  }
+
+  return [...byId.values()]
+    .map(({ user, projects: projectMap }) => {
+      const plan = normalizeAccountPlan(user.plan, user.subscribed);
+      const activeNames = [...projectMap.values()]
+        .filter((p) => p.active)
+        .map((p) => p.name)
+        .sort((a, b) => a.localeCompare(b));
+      const trashedNames = [...projectMap.values()]
+        .filter((p) => !p.active)
+        .map((p) => p.name)
+        .sort((a, b) => a.localeCompare(b));
+      return {
+        ...toComposerDto(user),
+        plan,
+        planLabel: planLabelFor(normalizeUserRole(user.role), plan),
+        projectCount: projectMap.size,
+        projectNames: [...activeNames, ...trashedNames.map((n) => `${n} (trashed)`)],
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
+/**
+ * People this studio can re-add: anyone previously invited onto the owner's
+ * projects (the invite circle), minus anyone already on this project.
  * First-time invites stay invite-link only — no global member directory.
  */
 export function listInviteableComposers(projectId: string): ComposerDto[] {
   const db = getDb();
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
   if (!project) return [];
-  const members = db
-    .select({ userId: projectMembers.userId })
-    .from(projectMembers)
-    .where(eq(projectMembers.projectId, projectId))
-    .all()
-    .map((row) => row.userId);
-  const exclude = [project.ownerId, ...members];
-  const rows = db
-    .select({ user: users })
-    .from(projectMembers)
-    .innerJoin(projects, eq(projects.id, projectMembers.projectId))
-    .innerJoin(users, eq(users.id, projectMembers.userId))
-    .where(
-      and(
-        eq(projects.ownerId, project.ownerId),
-        eq(users.role, "member"),
-        eq(users.plan, "free"),
-        isNull(users.deletedAt),
-        notInArray(users.id, exclude),
-      ),
-    )
-    .orderBy(users.name, users.email)
-    .all();
+  const members = new Set(
+    db
+      .select({ userId: projectMembers.userId })
+      .from(projectMembers)
+      .where(eq(projectMembers.projectId, projectId))
+      .all()
+      .map((row) => row.userId),
+  );
+  members.add(project.ownerId);
 
-  const byId = new Map<string, ComposerDto>();
-  for (const row of rows) {
-    if (!byId.has(row.user.id)) byId.set(row.user.id, toComposerDto(row.user));
-  }
-  return [...byId.values()];
+  return listInviteCircleForOwner(project.ownerId)
+    .filter((person) => !members.has(person.id) && findComposerById(person.id))
+    .map(({ id, name, email, avatarUrl }) => ({ id, name, email, avatarUrl }));
 }
 
 export function findComposerById(userId: string) {

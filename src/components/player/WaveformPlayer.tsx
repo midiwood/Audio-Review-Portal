@@ -85,7 +85,7 @@ export function WaveformPlayer({
   playheadRef.current = current;
 
   const activeClip = clips.find((clip) => clip.id === activeId) ?? clips[0];
-  const waveHeight = inline ? 48 : compact ? 48 : 112;
+  const waveHeight = inline ? 48 : compact ? 56 : 112;
 
   useLayoutEffect(() => {
     const slots = slotsRef.current;
@@ -318,7 +318,7 @@ export function WaveformPlayer({
             inline
               ? "h-full min-h-[40px] rounded-md bg-surface-2/60"
               : compact
-                ? "h-12 rounded-sm bg-surface-2/80"
+                ? "h-14 rounded-md border border-line bg-bg"
                 : "h-[112px] rounded-lg bg-surface-2"
           } ${!live ? "cursor-pointer opacity-70 hover:opacity-100" : ""}`}
         >

@@ -274,7 +274,21 @@
       .b-grid { grid-template-columns: 1fr; }
     }
     .b-main { padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.55rem; }
-    .b-head { display: flex; align-items: center; gap: 0.65rem; }
+    .b-head { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+    .b-titles {
+      display: flex;
+      align-items: baseline;
+      gap: 0.55rem;
+      min-width: 0;
+      flex: 1;
+    }
+    .b-titles .title {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .b-titles .meta { flex-shrink: 0; }
     .b-rail {
       border-left: 1px solid var(--line);
       background: var(--surface-2);
@@ -366,20 +380,20 @@
       <div class="filters">
         <span class="label">Tracks</span>
         <span class="chip on">All</span>
-        <span class="chip">In review</span>
-        <span class="chip">Needs changes</span>
+        <span class="chip">Review</span>
+        <span class="chip">Changes</span>
         <span class="chip">Approved</span>
       </div>
       <div class="list" data-variant="a"></div>
     </section>
 
     <section id="panel-b" class="panel" role="tabpanel" hidden>
-      <p class="variant-blurb"><strong>B — Meta rail.</strong> Main column = title + wave + versions. Narrow right rail stacks Status / Length / Files for easier scanning.</p>
+      <p class="variant-blurb"><strong>B — Meta rail.</strong> Main column = title, length, wave, versions. Narrow right rail is just Status + Files.</p>
       <div class="filters">
         <span class="label">Tracks</span>
         <span class="chip on">All</span>
-        <span class="chip">In review</span>
-        <span class="chip">Needs changes</span>
+        <span class="chip">Review</span>
+        <span class="chip">Changes</span>
         <span class="chip">Approved</span>
       </div>
       <div class="list" data-variant="b"></div>
@@ -390,8 +404,8 @@
       <div class="filters">
         <span class="label">Tracks</span>
         <span class="chip on">All</span>
-        <span class="chip">In review</span>
-        <span class="chip">Needs changes</span>
+        <span class="chip">Review</span>
+        <span class="chip">Changes</span>
         <span class="chip">Approved</span>
       </div>
       <div class="list" data-variant="c"></div>
@@ -409,7 +423,7 @@
         id: "t1",
         title: "Handpan-Demo3 Mix1",
         status: "review",
-        statusLabel: "In review",
+        statusLabel: "Review",
         length: "3:42",
         versions: ["v1", "v2", "v3"],
         selected: "v3",
@@ -420,7 +434,7 @@
         id: "t2",
         title: "Opening Theme — Cold Open",
         status: "changes",
-        statusLabel: "Needs changes",
+        statusLabel: "Changes",
         length: "1:18",
         versions: ["v1", "v2"],
         selected: "v2",
@@ -521,7 +535,10 @@
             <div class="b-main">
               <div class="b-head">
                 <button type="button" class="play" aria-label="${playing ? "Pause" : "Play"}">${playIcon(playing)}</button>
-                <p class="title">${track.title}</p>
+                <div class="b-titles">
+                  <p class="title">${track.title}</p>
+                  <span class="meta">${track.length}</span>
+                </div>
               </div>
               <div class="wave-wrap">
                 ${waveformSvg(track.seed + 1, 52)}
@@ -533,10 +550,6 @@
               <div class="rail-item">
                 <span class="rail-label">Status</span>
                 <span class="badge ${track.status}">${track.statusLabel}</span>
-              </div>
-              <div class="rail-item">
-                <span class="rail-label">Length</span>
-                <span class="meta">${track.length}</span>
               </div>
               <div class="rail-item">
                 <span class="rail-label">Files</span>
