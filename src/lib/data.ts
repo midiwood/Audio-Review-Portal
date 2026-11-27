@@ -96,7 +96,9 @@ export function normalizeAccountPlan(
   plan: string | null | undefined,
   subscribed?: number | boolean | null,
 ): AccountPlan {
-  if (plan === "subscriber" || plan === "label" || plan === "staff" || plan === "free") return plan;
+  // Legacy: staff was a plan; treat as free (membership lives on labelId).
+  if (plan === "staff") return "free";
+  if (plan === "subscriber" || plan === "label" || plan === "free") return plan;
   return subscribed ? "subscriber" : "free";
 }
 
@@ -107,7 +109,6 @@ function planToSubscribedFlag(plan: AccountPlan) {
 function planLabelFor(role: UserRole, plan: AccountPlan): PlanLabel {
   if (role === "superadmin") return "Superadmin";
   if (plan === "label") return "Label";
-  if (plan === "staff") return "Staff";
   if (plan === "subscriber") return "Subscriber";
   return "Free member";
 }
@@ -138,7 +139,7 @@ export function createUser(input: {
       role,
       plan,
       subscribed: role === "superadmin" ? 1 : planToSubscribedFlag(plan),
-      labelId: plan === "staff" ? input.labelId ?? null : null,
+      labelId: input.labelId ?? null,
       staffInviteToken: plan === "label" || role === "superadmin" ? nanoid(21) : null,
       avatarFilename: input.avatarFilename ?? null,
       createdAt: Date.now(),
@@ -195,7 +196,7 @@ export function toProfileDto(user: typeof users.$inferSelect) {
     email: user.email,
     role,
     plan,
-    labelId: plan === "staff" ? user.labelId ?? null : null,
+    labelId: user.labelId ?? null,
     subscribed,
     planLabel: planLabelFor(role, plan),
     avatarUrl: avatarUrlFor(user),
@@ -228,8 +229,7 @@ export function isTrackSharedWithStudio(
 export function userIsStaffOfLabel(userId: string, labelId: string) {
   const user = findUserById(userId);
   if (!user) return false;
-  const plan = normalizeAccountPlan(user.plan, user.subscribed);
-  return plan === "staff" && user.labelId === labelId;
+  return user.labelId === labelId;
 }
 
 export function userIsSuperadmin(userId: string) {
@@ -724,8 +724,7 @@ const studioVisibleTrack = sql`(
 export function listProjectsForUser(userId: string, ctx?: DataAccessContext): ProjectListItem[] {
   const db = getDb();
   const me = findUserById(userId);
-  const myPlan = me ? normalizeAccountPlan(me.plan, me.subscribed) : "free";
-  const staffLabelId = myPlan === "staff" ? me?.labelId ?? null : null;
+  const staffLabelId = me?.labelId ?? null;
   const asSuperadmin = Boolean(ctx?.globalAdmin);
 
   const projectListSelect = {
@@ -757,6 +756,7 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
         trackCount: Number(row.trackCount),
         unreadCount: Number(row.unreadCount),
         ownership: "owned" as const,
+        ownerName: null,
       }));
   }
 
@@ -776,7 +776,11 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
       trackCount: Number(row.trackCount),
       unreadCount: Number(row.unreadCount),
       ownership: "owned" as const,
+      ownerName: null,
     }));
+
+  const staffLabel = staffLabelId ? findUserById(staffLabelId) : null;
+  const staffLabelName = staffLabel ? labelDisplayName(staffLabel) : null;
 
   const labelFeed =
     staffLabelId == null
@@ -807,6 +811,7 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
             trackCount: Number(row.trackCount),
             unreadCount: Number(row.unreadCount),
             ownership: "label" as const,
+            ownerName: staffLabelName,
           }));
 
   const ownedIds = new Set(owned.map((p) => p.id));
@@ -817,6 +822,7 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
       id: projects.id,
       name: projects.name,
       createdAt: projects.createdAt,
+      ownerId: projects.ownerId,
       trackCount: sql<number>`count(distinct case when ${tracks.composerId} = ${userId} and ${tracks.deletedAt} is null then ${tracks.id} end)`.as(
         "track_count",
       ),
@@ -835,14 +841,23 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
     .orderBy(desc(projects.createdAt))
     .all()
     .filter((row) => !ownedIds.has(row.id) && !labelIds.has(row.id))
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      createdAt: row.createdAt,
-      trackCount: Number(row.trackCount),
-      unreadCount: 0,
-      ownership: "shared" as const,
-    }));
+    .map((row) => {
+      const owner = findUserById(row.ownerId);
+      const ownerName = owner
+        ? accountHasLabelPrivileges(owner)
+          ? labelDisplayName(owner)
+          : owner.name?.trim() || owner.email.split("@")[0] || "Studio"
+        : "Studio";
+      return {
+        id: row.id,
+        name: row.name,
+        createdAt: row.createdAt,
+        trackCount: Number(row.trackCount),
+        unreadCount: 0,
+        ownership: "shared" as const,
+        ownerName,
+      };
+    });
 
   return [...owned, ...labelFeed, ...shared].sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -854,10 +869,8 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
 export function listTracksForUser(userId: string, ctx?: DataAccessContext): LibraryTrackDto[] {
   const db = getDb();
   const me = findUserById(userId);
-  const myPlan = me ? normalizeAccountPlan(me.plan, me.subscribed) : "free";
   const asSuperadmin = Boolean(ctx?.globalAdmin);
-  const feedOwnerIds =
-    myPlan === "staff" && me?.labelId ? [userId, me.labelId] : [userId];
+  const feedOwnerIds = me?.labelId ? [userId, me.labelId] : [userId];
 
   const trackRows = db
     .select({
@@ -995,7 +1008,7 @@ export function listUsersDashboardForAdmin(): AdminUserDto[] {
       count: sql<number>`count(*)`.as("count"),
     })
     .from(users)
-    .where(and(eq(users.plan, "staff"), isNull(users.deletedAt), isNotNull(users.labelId)))
+    .where(and(isNull(users.deletedAt), isNotNull(users.labelId)))
     .groupBy(users.labelId)
     .all();
   const staffByLabel = new Map(
@@ -1009,7 +1022,7 @@ export function listUsersDashboardForAdmin(): AdminUserDto[] {
   return allUsers.map((user) => {
     const profile = toProfileDto(user);
     const plan = profile.plan;
-    const labelAccount = plan === "staff" && user.labelId ? labelsById.get(user.labelId) : undefined;
+    const labelAccount = user.labelId ? labelsById.get(user.labelId) : undefined;
     return {
       id: profile.id,
       name: profile.name,
@@ -1026,7 +1039,7 @@ export function listUsersDashboardForAdmin(): AdminUserDto[] {
         plan === "label" || profile.role === "superadmin" ? staffByLabel.get(user.id) ?? 0 : 0,
       labelName: plan === "label" || profile.role === "superadmin" ? profile.labelName : null,
       labelLogoUrl: plan === "label" || profile.role === "superadmin" ? profile.labelLogoUrl : null,
-      labelAccountId: plan === "staff" ? user.labelId ?? null : null,
+      labelAccountId: user.labelId ?? null,
       labelAccountName: labelAccount ? labelDisplayName(labelAccount) : null,
       deletedAt: user.deletedAt ?? undefined,
     };
@@ -1037,7 +1050,7 @@ export function setUserSubscribed(userId: string, subscribed: boolean) {
   return setUserPlan(userId, subscribed ? "subscriber" : "free");
 }
 
-/** Superadmin assigns Free / Subscriber / Label. Staff is only via label invite. */
+/** Superadmin assigns Free / Subscriber / Label. Staff membership is via label invite / Staff page. */
 export function setUserPlan(userId: string, plan: "free" | "subscriber" | "label") {
   const user = findUserById(userId);
   if (!user) return null;
@@ -1050,13 +1063,11 @@ export function setUserPlan(userId: string, plan: "free" | "subscriber" | "label
     clearStaffForLabel(userId);
   }
 
-  const patch: Parameters<typeof updateUser>[1] = {
-    plan,
-    labelId: null,
-  };
+  // Do not clear labelId — staff membership is additive across plan changes.
+  const patch: Parameters<typeof updateUser>[1] = { plan };
   if (plan === "label") {
     patch.staffInviteToken = user.staffInviteToken || nanoid(21);
-  } else {
+  } else if (previous === "label") {
     patch.staffInviteToken = null;
   }
   return toProfileDto(updateUser(userId, patch));
@@ -1065,8 +1076,8 @@ export function setUserPlan(userId: string, plan: "free" | "subscriber" | "label
 function clearStaffForLabel(labelId: string) {
   getDb()
     .update(users)
-    .set({ plan: "free", subscribed: 0, labelId: null })
-    .where(and(eq(users.labelId, labelId), eq(users.plan, "staff"), isNull(users.deletedAt)))
+    .set({ labelId: null })
+    .where(and(eq(users.labelId, labelId), isNull(users.deletedAt)))
     .run();
 }
 
@@ -1099,7 +1110,7 @@ export function listStaffForLabel(labelId: string): ComposerDto[] {
   return getDb()
     .select()
     .from(users)
-    .where(and(eq(users.labelId, labelId), eq(users.plan, "staff"), isNull(users.deletedAt)))
+    .where(and(eq(users.labelId, labelId), isNull(users.deletedAt)))
     .orderBy(users.name, users.email)
     .all()
     .map(toComposerDto);
@@ -1108,9 +1119,7 @@ export function listStaffForLabel(labelId: string): ComposerDto[] {
 export function listInviteableStaff(labelId: string): ComposerDto[] {
   const staffIds = listStaffForLabel(labelId).map((s) => s.id);
   const exclude = [labelId, ...staffIds];
-  // People who were previously staff of this label aren't tracked after removal —
-  // only free members already known via the label's project composer circle.
-  // For staff, "add existing" = free members who joined any label project as composers.
+  // Composers on this label's projects who are not already staff (any plan).
   const rows = getDb()
     .select({ user: users })
     .from(projectMembers)
@@ -1120,7 +1129,6 @@ export function listInviteableStaff(labelId: string): ComposerDto[] {
       and(
         eq(projects.ownerId, labelId),
         eq(users.role, "member"),
-        eq(users.plan, "free"),
         isNull(users.deletedAt),
         notInArray(users.id, exclude),
       ),
@@ -1128,6 +1136,8 @@ export function listInviteableStaff(labelId: string): ComposerDto[] {
     .all();
   const byId = new Map<string, ComposerDto>();
   for (const row of rows) {
+    // Skip people already staff of a different label (one membership at a time).
+    if (row.user.labelId && row.user.labelId !== labelId) continue;
     if (!byId.has(row.user.id)) byId.set(row.user.id, toComposerDto(row.user));
   }
   return [...byId.values()];
@@ -1143,23 +1153,23 @@ export function addStaffToLabel(labelId: string, userId: string): { ok: true } |
   if (normalizeUserRole(user.role) === "superadmin") {
     return { ok: false, error: "Cannot add that account as staff" };
   }
-  const plan = normalizeAccountPlan(user.plan, user.subscribed);
-  if (plan === "label" || plan === "subscriber") {
-    return { ok: false, error: "That account already has its own plan" };
+  if (userId === labelId) {
+    return { ok: false, error: "Cannot add the label account as its own staff" };
   }
-  if (plan === "staff" && user.labelId && user.labelId !== labelId) {
+  if (user.labelId && user.labelId !== labelId) {
     return { ok: false, error: "That person is staff of another label" };
   }
-  updateUser(userId, { plan: "staff", labelId, subscribed: true });
+  // Additive: keep their plan (free / subscriber / label), only set membership.
+  updateUser(userId, { labelId });
   return { ok: true };
 }
 
 export function removeStaffFromLabel(labelId: string, userId: string) {
   const user = findUserById(userId);
-  if (!user || user.labelId !== labelId || normalizeAccountPlan(user.plan, user.subscribed) !== "staff") {
+  if (!user || user.labelId !== labelId) {
     return false;
   }
-  updateUser(userId, { plan: "free", labelId: null, subscribed: false });
+  updateUser(userId, { labelId: null });
   return true;
 }
 
@@ -1240,6 +1250,7 @@ export function listArchivedProjectsForOwner(ownerId: string, ctx?: DataAccessCo
     trackCount: Number(row.trackCount),
     unreadCount: 0,
     ownership: "owned" as const,
+    ownerName: null,
   }));
 }
 

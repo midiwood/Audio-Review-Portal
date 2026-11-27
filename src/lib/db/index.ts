@@ -191,6 +191,8 @@ function migrateSchema(sqlite: SqliteDatabase) {
       sqlite.exec(`UPDATE users SET plan = 'subscriber' WHERE subscribed = 1 AND role != 'superadmin'`);
       sqlite.exec(`UPDATE users SET plan = 'free' WHERE subscribed = 0 AND (plan IS NULL OR plan = '')`);
     }
+    // Staff is membership (label_id), not a plan — migrate legacy plan='staff' (idempotent).
+    sqlite.exec(`UPDATE users SET plan = 'free', subscribed = 0 WHERE plan = 'staff'`);
     sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_staff_invite ON users(staff_invite_token)`);
   }
   if (columns(sqlite, "tracks").length > 0) {

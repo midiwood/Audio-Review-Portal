@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { formatDate } from "@/lib/format";
 import type { AccountPlan, AdminUserDto } from "@/lib/types";
 
-type PlanFilter = "all" | AccountPlan | "superadmin";
+type PlanFilter = "all" | AccountPlan | "superadmin" | "staff";
 
 const PLAN_FILTERS: { id: PlanFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -19,7 +19,6 @@ function planBadgeClass(plan: AccountPlan, role: string) {
   if (role === "superadmin") return "bg-brass-dim text-brass";
   if (plan === "label") return "bg-emerald-950/50 text-emerald-400";
   if (plan === "subscriber") return "bg-sky-950/50 text-sky-300";
-  if (plan === "staff") return "bg-violet-950/40 text-violet-300";
   return "bg-surface-2 text-mute";
 }
 
@@ -64,6 +63,7 @@ export function UsersPanel({
     for (const user of users) {
       if (user.role === "superadmin") counts.superadmin += 1;
       else counts[user.plan] += 1;
+      if (user.labelAccountId) counts.staff += 1;
     }
     return counts;
   }, [users]);
@@ -72,7 +72,9 @@ export function UsersPanel({
     const q = query.trim().toLowerCase();
     return users.filter((user) => {
       if (planFilter === "superadmin" && user.role !== "superadmin") return false;
-      if (planFilter !== "all" && planFilter !== "superadmin") {
+      if (planFilter === "staff") {
+        if (!user.labelAccountId || user.role === "superadmin") return false;
+      } else if (planFilter !== "all" && planFilter !== "superadmin") {
         if (user.role === "superadmin" || user.plan !== planFilter) return false;
       }
       if (!q) return true;
@@ -170,9 +172,6 @@ export function UsersPanel({
       if (user.labelName) bits.push(user.labelName);
       bits.push(`${user.staffCount} staff`);
       bits.push(`${user.ownedProjectCount} project${user.ownedProjectCount === 1 ? "" : "s"}`);
-    } else if (user.plan === "staff") {
-      bits.push(user.labelAccountName ? `Staff of ${user.labelAccountName}` : "Staff (no label)");
-      bits.push(`${user.ownedProjectCount + user.memberProjectCount} projects`);
     } else if (user.role === "superadmin") {
       bits.push("Site admin");
       if (user.labelName) bits.push(`Label: ${user.labelName}`);
@@ -183,6 +182,9 @@ export function UsersPanel({
       if (user.memberProjectCount) bits.push(`${user.memberProjectCount} shared`);
     } else {
       bits.push(`${user.memberProjectCount} shared project${user.memberProjectCount === 1 ? "" : "s"}`);
+    }
+    if (user.labelAccountId) {
+      bits.push(user.labelAccountName ? `Staff of ${user.labelAccountName}` : "Staff");
     }
     bits.push(`Joined ${formatDate(user.createdAt)}`);
     return bits.join(" · ");
@@ -269,10 +271,15 @@ export function UsersPanel({
                     </div>
                   </div>
 
-                  <div>
+                  <div className="flex flex-wrap items-center gap-1">
                     <span className={`type-ui inline-flex rounded-full px-2 py-0.5 ${planBadgeClass(user.plan, user.role)}`}>
                       {user.planLabel}
                     </span>
+                    {user.labelAccountId ? (
+                      <span className="type-ui inline-flex rounded-full bg-violet-950/40 px-2 py-0.5 text-violet-300">
+                        Staff
+                      </span>
+                    ) : null}
                   </div>
 
                   <p className="text-sm text-mute">{detailLine(user)}</p>
@@ -280,10 +287,6 @@ export function UsersPanel({
                   <div className="flex flex-wrap items-center gap-2 min-[720px]:justify-end">
                     {user.role === "superadmin" ? (
                       <span className="text-xs text-brass">Protected</span>
-                    ) : user.plan === "staff" ? (
-                      <span className="text-xs text-mute" title="Change plan from their label’s Staff page">
-                        Label-managed
-                      </span>
                     ) : (
                       <select
                         value={

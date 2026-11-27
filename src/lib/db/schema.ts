@@ -8,9 +8,9 @@ export const users = sqliteTable("users", {
   role: text("role").notNull().default("member"),
   /** Legacy flag — kept in sync with plan (subscriber / label / staff). */
   subscribed: integer("subscribed").notNull().default(0),
-  /** free | subscriber | label | staff */
+  /** free | subscriber | label */
   plan: text("plan").notNull().default("free"),
-  /** For staff: the label account they belong to. */
+  /** Staff membership: label account this user belongs to (additive; any plan). */
   labelId: text("label_id"),
   /** For labels: invite token so staff can join the org. */
   staffInviteToken: text("staff_invite_token").unique(),

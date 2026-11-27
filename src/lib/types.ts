@@ -8,13 +8,13 @@ export const VERSION_STATUSES = [
 
 export type VersionStatus = (typeof VERSION_STATUSES)[number];
 export type UserRole = "superadmin" | "member";
-/** Account plan for members. Superadmin is role-based, not a plan. */
-export type AccountPlan = "free" | "subscriber" | "label" | "staff";
+/** Account plan for members. Superadmin is role-based, not a plan. Staff is membership via labelId. */
+export type AccountPlan = "free" | "subscriber" | "label";
 /** Per-project access in the review workspace. */
 export type WorkspaceMode = "admin" | "composer" | "reviewer";
 /** Superadmin shell: site Admin dashboard vs own Label app. */
 export type SuperadminWorkspaceMode = "admin" | "label";
-export type PlanLabel = "Superadmin" | "Subscriber" | "Label" | "Staff" | "Free member";
+export type PlanLabel = "Superadmin" | "Subscriber" | "Label" | "Free member";
 
 /** Enriched row for the superadmin users dashboard. */
 export type AdminUserDto = {
@@ -34,7 +34,7 @@ export type AdminUserDto = {
   /** Labels only — org display name. */
   labelName: string | null;
   labelLogoUrl: string | null;
-  /** Staff only — which label they belong to. */
+  /** Staff membership — which label they belong to (additive; any plan). */
   labelAccountId: string | null;
   labelAccountName: string | null;
   deletedAt?: number;
@@ -139,6 +139,8 @@ export type ProjectListItem = {
   trackCount: number;
   unreadCount: number;
   ownership: "owned" | "shared" | "label";
+  /** Who owns the project — set for shared/label access (label name, else subscriber name). */
+  ownerName: string | null;
 };
 
 /** Approved track row for the owner Library (cross-project). */

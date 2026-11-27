@@ -12,7 +12,7 @@ export type SessionUser = {
   name: string;
   role: UserRole;
   plan: AccountPlan;
-  /** Set for staff — the label account that owns the project feed. */
+  /** Staff membership — label whose feed this user can open/create on. */
   labelId: string | null;
   subscribed: boolean;
   /**
@@ -61,13 +61,14 @@ export function isSuperadminLabelMode(user: Pick<SessionUser, "role" | "workspac
   return user.role === "superadmin" && user.workspaceMode === "label";
 }
 
-export function canCreateProjects(user: Pick<SessionUser, "role" | "plan" | "subscribed">) {
+export function canCreateProjects(user: Pick<SessionUser, "role" | "plan" | "subscribed" | "labelId">) {
   if (user.role === "superadmin") return true;
-  return user.plan === "subscriber" || user.plan === "label" || user.plan === "staff" || user.subscribed;
+  if (user.labelId) return true; // staff can create on the label feed
+  return user.plan === "subscriber" || user.plan === "label" || user.subscribed;
 }
 
 /** Label / subscriber / staff invite circle (not the site-admin Users dashboard). */
-export function canViewInviteCircle(user: Pick<SessionUser, "role" | "plan" | "subscribed" | "workspaceMode">) {
+export function canViewInviteCircle(user: Pick<SessionUser, "role" | "plan" | "subscribed" | "workspaceMode" | "labelId">) {
   if (isSuperadminAdminMode(user)) return false;
   return canCreateProjects(user);
 }
@@ -86,13 +87,17 @@ export function isLabelAccount(user: Pick<SessionUser, "plan" | "role" | "worksp
   return hasLabelOrgPowers(user);
 }
 
-export function isLabelStaff(user: Pick<SessionUser, "plan" | "labelId">) {
-  return user.plan === "staff" && Boolean(user.labelId);
+export function isLabelStaff(user: Pick<SessionUser, "labelId">) {
+  return Boolean(user.labelId);
 }
 
-/** Project owner id for creates — staff create under the label. */
-export function projectOwnerIdFor(user: Pick<SessionUser, "userId" | "plan" | "labelId">) {
-  if (user.plan === "staff" && user.labelId) return user.labelId;
+/**
+ * Project owner id for creates.
+ * Free staff create under the label; subscribers/labels create under themselves.
+ */
+export function projectOwnerIdFor(user: Pick<SessionUser, "userId" | "plan" | "labelId" | "subscribed">) {
+  const ownPlan = user.plan === "subscriber" || user.plan === "label" || user.subscribed;
+  if (!ownPlan && user.labelId) return user.labelId;
   return user.userId;
 }
 
@@ -106,7 +111,6 @@ export function accessContextFor(
 export function planLabel(user: Pick<SessionUser, "role" | "plan" | "subscribed">): PlanLabel {
   if (user.role === "superadmin") return "Superadmin";
   if (user.plan === "label") return "Label";
-  if (user.plan === "staff") return "Staff";
   if (user.plan === "subscriber" || user.subscribed) return "Subscriber";
   return "Free member";
 }
@@ -130,7 +134,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     name: user.name || user.email.split("@")[0],
     role,
     plan,
-    labelId: plan === "staff" ? user.labelId ?? null : null,
+    labelId: user.labelId ?? null,
     subscribed: plan !== "free" || role === "superadmin",
     workspaceMode,
   };

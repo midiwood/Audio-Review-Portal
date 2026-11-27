@@ -2,10 +2,11 @@ import { getSessionUser, hasLabelOrgPowers } from "@/lib/auth";
 import {
   addStaffToLabel,
   ensureStaffInviteToken,
+  findUserByEmail,
+  findUserById,
   listInviteableStaff,
   listStaffForLabel,
   removeStaffFromLabel,
-  findUserById,
   toProfileDto,
 } from "@/lib/data";
 import { jsonError } from "@/lib/http";
@@ -31,9 +32,16 @@ export async function POST(request: Request) {
   if (!user) return jsonError("Unauthorized", 401);
   if (!hasLabelOrgPowers(user)) return jsonError("Only label accounts manage staff", 403);
 
-  const body = (await request.json().catch(() => null)) as { userId?: string } | null;
-  const userId = body?.userId?.trim();
-  if (!userId) return jsonError("Staff member is required");
+  const body = (await request.json().catch(() => null)) as { userId?: string; email?: string } | null;
+  let userId = body?.userId?.trim() ?? "";
+  const email = body?.email?.trim().toLowerCase() ?? "";
+
+  if (!userId && email) {
+    const target = findUserByEmail(email);
+    if (!target) return jsonError("No account with that email. Send them the invite link to create one.", 404);
+    userId = target.id;
+  }
+  if (!userId) return jsonError("Enter a name/email or pick someone to add", 400);
 
   const result = addStaffToLabel(user.userId, userId);
   if (!result.ok) return jsonError(result.error, 400);

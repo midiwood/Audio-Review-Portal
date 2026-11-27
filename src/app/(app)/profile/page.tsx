@@ -17,7 +17,7 @@ export default async function ProfilePage() {
         <h1 className="text-xl font-medium">Account</h1>
         <p className="mt-1 text-sm text-mute">Name, photo, email, and password.</p>
       </div>
-      {profile.plan === "free" && profile.role === "member" && (
+      {profile.plan === "free" && profile.role === "member" && !profile.labelId && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
           Free plan — join shared projects and upload. Creating projects needs a subscription.
         </p>
@@ -48,10 +48,11 @@ export default async function ProfilePage() {
           page. This profile stays personal.
         </p>
       )}
-      {profile.plan === "staff" && (
+      {profile.labelId && profile.role === "member" && (
         <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-mute">
-          Staff — you can open and create projects on your label&apos;s feed. Label branding is
-          managed by the label account.
+          Staff of a label — you can open and create projects on that label&apos;s feed. Your own plan
+          ({profile.planLabel.toLowerCase()}) is unchanged. Label branding is managed by the label
+          account.
         </p>
       )}
       {profile.plan === "subscriber" && profile.role === "member" && !hasLabelOrgPowers(session) && (

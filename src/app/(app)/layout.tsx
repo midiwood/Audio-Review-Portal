@@ -30,7 +30,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   if (hasLabelOrgPowers(session) && row) {
     orgLogoUrl = profile?.labelLogoUrl ?? null;
     orgName = labelDisplayName(row);
-  } else if (session.plan === "staff" && session.labelId) {
+  } else if (session.labelId) {
     const label = findUserById(session.labelId);
     if (label) {
       const labelProfile = toProfileDto(label);

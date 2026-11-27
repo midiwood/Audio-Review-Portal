@@ -6,7 +6,6 @@ import {
   findUserByEmail,
   getLabelByStaffInviteToken,
   joinAsLabelStaff,
-  normalizeAccountPlan,
 } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 
@@ -28,10 +27,6 @@ export async function POST(request: Request) {
     if (!compareSync(password, existing.passwordHash)) {
       return jsonError("That email already has an account. Use the correct password to join.", 401);
     }
-    const plan = normalizeAccountPlan(existing.plan, existing.subscribed);
-    if (plan === "subscriber" || plan === "label") {
-      return jsonError("That account already has its own plan", 400);
-    }
     const result = joinAsLabelStaff(label.id, existing.id);
     if (!result.ok) return jsonError(result.error, 400);
     await saveLogin(existing.id);
@@ -52,7 +47,7 @@ export async function POST(request: Request) {
     name,
     passwordHash: hashSync(password, 10),
     role: "member",
-    plan: "staff",
+    plan: "free",
     labelId: label.id,
     avatarFilename,
   });
