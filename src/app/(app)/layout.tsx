@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import {
+  canCreateProjects,
   canViewInviteCircle,
   hasLabelOrgPowers,
   isSuperadmin,
@@ -49,6 +50,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
       showSettings={adminMode}
       showStaff={hasLabelOrgPowers(session)}
       showPeople={canViewInviteCircle(session)}
+      showLibrary={canCreateProjects(session)}
       workspaceMode={isSuperadmin(session) ? session.workspaceMode : null}
       appVersion={packageJson.version}
       appEnvLabel={appEnvLabel()}

@@ -1,5 +1,12 @@
 import { getSessionUser, accessContextFor } from "@/lib/auth";
-import { canManageTrackMedia, getProjectAccess, getVersionAccess, isTrackApproved, isTrackSharedWithStudio } from "@/lib/data";
+import {
+  canManageTrackMedia,
+  getProjectAccess,
+  getVersionAccess,
+  isTrackApproved,
+  isTrackCommitted,
+  isTrackSharedWithStudio,
+} from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import {
   abortMultipartUpload,
@@ -46,6 +53,9 @@ async function assertCanUploadKey(
   if (meta.trackId) {
     const write = canManageTrackMedia(user.userId, meta.trackId, ctx);
     if (!write) return jsonError("Forbidden", 403);
+    if (isTrackCommitted(meta.trackId)) {
+      return jsonError("This track is committed. Uncommit to upload.", 403);
+    }
     if (!isTrackApproved(meta.trackId) && meta.projectId) {
       /* version upload on track */
     }

@@ -5,6 +5,7 @@ import {
   getProjectAccess,
   getVersionAccess,
   isTrackApproved,
+  isTrackCommitted,
   isTrackSharedWithStudio,
 } from "@/lib/data";
 import { titleFromFilename } from "@/lib/format";
@@ -77,6 +78,12 @@ export async function POST(request: Request) {
       if (!write || write.project.id !== projectId) {
         return jsonError("Only the track owner can add versions", 403);
       }
+      if (isTrackCommitted(trackId)) {
+        return jsonError("This track is committed. Uncommit to add versions.", 403);
+      }
+      if (isTrackApproved(trackId)) {
+        return jsonError("This track is approved. Upload finals and stems instead.", 403);
+      }
     } else {
       // Allocate track folder before upload so Spaces keys live under tracks/{id}/versions/
       const composerId = access.kind === "admin" ? access.project.ownerId : user.userId;
@@ -99,10 +106,14 @@ export async function POST(request: Request) {
     const trackId = body.trackId?.trim() ?? "";
     if (!trackId) return jsonError("Track is required");
     const access = canManageTrackMedia(user.userId, trackId, ctx);
-    if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
-    if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
+    if (!access) return jsonError("Only the track owner can upload stems", 403);
+    if (isTrackCommitted(trackId)) return jsonError("This track is committed. Uncommit to upload files.", 403);
+    if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading stems");
+    if (body.deliveryKind === "final") {
+      return jsonError("The approved mix is the final. Upload stems only.", 400);
+    }
     if (!isAudioOrZip(filename, mimeType)) return jsonError("Please upload audio or zip files");
-    const deliveryKind = body.deliveryKind === "final" ? "final" : "stem";
+    const deliveryKind = "stem";
     const key = makeDeliverySpacesKey(trackId, deliveryKind, filename, mimeType);
     const signed = await presignPut(key, mimeType);
     return Response.json({ ...signed, trackId });

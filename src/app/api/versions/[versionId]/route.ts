@@ -5,6 +5,7 @@ import {
   deleteVersion,
   getProjectAccess,
   getVersionAccess,
+  isTrackCommitted,
   isTrackSharedWithStudio,
   approveVersion,
   updateVersion,
@@ -35,7 +36,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ versi
 
   if (body?.status !== undefined) {
     if (!isAdmin && !isComposer) return jsonError("Unauthorized", 401);
+    if (isTrackCommitted(access.track.id)) {
+      return jsonError("This track is committed. Uncommit to change status.", 403);
+    }
     if (!isVersionStatus(body.status)) return jsonError("Invalid status");
+    if (body.status === "approved" && !isAdmin) {
+      return jsonError("Only the project owner can approve a track", 403);
+    }
     const previous = access.version.status;
     if (body.status === "approved" && previous === "in_progress") {
       return jsonError("Publish the draft before approving");
@@ -93,6 +100,9 @@ export async function DELETE(_request: Request, context: { params: Promise<{ ver
   if (!access) return jsonError("Not found", 404);
   if (!canWriteTrack(user.userId, access.track.id, ctx)) {
     return jsonError("Only the track owner can delete a version", 403);
+  }
+  if (isTrackCommitted(access.track.id)) {
+    return jsonError("This track is committed. Uncommit to delete versions.", 403);
   }
   if (countTrackVersions(access.track.id) < 2) {
     return jsonError("Delete the track to remove the last version");

@@ -30,6 +30,7 @@ export function AppShell({
   showSettings,
   showStaff = false,
   showPeople = false,
+  showLibrary = false,
   workspaceMode = null,
   appVersion,
   appEnvLabel,
@@ -45,6 +46,7 @@ export function AppShell({
   showSettings: boolean;
   showStaff?: boolean;
   showPeople?: boolean;
+  showLibrary?: boolean;
   /** Superadmin mode switch; null for non-superadmins. */
   workspaceMode?: SuperadminWorkspaceMode | null;
   appVersion: string;
@@ -62,6 +64,7 @@ export function AppShell({
   const inAccount = pathname.startsWith("/profile");
   const inStaff = pathname.startsWith("/staff");
   const inPeople = pathname.startsWith("/people");
+  const inLibrary = pathname.startsWith("/library");
   const inProjectsNav = pathname === "/projects" || isWorkspace;
   const openNav = useCallback(() => setOpen(true), []);
   const homeHref = showSettings ? "/settings/users" : "/projects";
@@ -103,9 +106,7 @@ export function AppShell({
         </div>
         {workspaceMode ? (
           <div className="mt-3">
-            <p className="type-section mb-1.5">
-              {workspaceMode === "admin" ? "Admin mode" : "Label mode"}
-            </p>
+            <p className="type-section mb-1.5">Mode</p>
             <WorkspaceModeSwitch mode={workspaceMode} />
           </div>
         ) : null}
@@ -126,19 +127,30 @@ export function AppShell({
             ))}
             <Link
               href="/projects"
-              className={`type-ui mt-4 rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount)}`}
+              className={`type-ui mt-4 rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inLibrary)}`}
             >
               All projects
             </Link>
+            {showLibrary && (
+              <Link href="/library" className={`type-ui rounded-md px-3 py-2 ${navClass(inLibrary)}`}>
+                Library
+              </Link>
+            )}
           </>
         ) : (
           <>
             <Link
               href="/projects"
-              className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff && !inPeople)}`}
+              className={`type-ui rounded-md px-3 py-2 ${navClass(inProjectsNav && !inSettings && !inAccount && !inStaff && !inPeople && !inLibrary)}`}
             >
               Projects
             </Link>
+
+            {showLibrary && (
+              <Link href="/library" className={`type-ui rounded-md px-3 py-2 ${navClass(inLibrary)}`}>
+                Library
+              </Link>
+            )}
 
             {showPeople && (
               <Link href="/people" className={`type-ui rounded-md px-3 py-2 ${navClass(inPeople)}`}>
@@ -165,7 +177,7 @@ export function AppShell({
           <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden>
             <path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 3v2h14v-2H5Z" />
           </svg>
-          Upload
+          New track
         </button>
       </nav>
 

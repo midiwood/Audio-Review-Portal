@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { WORKSPACE_REFRESH_EVENT } from "@/components/NotificationBell";
 import { titleFromFilename } from "@/lib/format";
 import { attachPlaybackFile } from "@/lib/ffmpeg-swarm";
 import { spacesEnabled, uploadVersionToSpaces } from "@/lib/upload-client";
-import type { ProjectDto, ProjectListItem, TrackDto } from "@/lib/types";
-
-type Mode = "new" | "version" | null;
+import type { ProjectDto, ProjectListItem } from "@/lib/types";
 
 type Props = {
   open: boolean;
@@ -26,20 +24,8 @@ function currentProjectIdFromPath(pathname: string) {
   return match?.[1] ?? "";
 }
 
-function canOwnTrackOnProject(
-  track: TrackDto,
-  project: ProjectDto,
-  userId: string,
-  accessKind: string,
-  isSuperadmin: boolean,
-) {
-  if (isSuperadmin) return true;
-  const ownerId = track.composerId ?? project.ownerId;
-  if (ownerId === userId) return true;
-  return accessKind === "admin" && ownerId === project.ownerId;
-}
-
-export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Props) {
+/** Sidebar modal — create a new track only (versions upload from the track row). */
+export function UploadModal({ open, onClose, isSuperadmin = false }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -47,29 +33,15 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
 
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [projectId, setProjectId] = useState("");
-  const [project, setProject] = useState<ProjectDto | null>(null);
   const [accessKind, setAccessKind] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
-  const [mode, setMode] = useState<Mode>(null);
   const [title, setTitle] = useState("");
-  const [trackId, setTrackId] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [loadingProject, setLoadingProject] = useState(false);
-
-  const versionTargets = useMemo(() => {
-    if (!project) return [];
-    return project.tracks
-      .filter(
-        (t) =>
-          canOwnTrackOnProject(t, project, userId, accessKind, isSuperadmin) &&
-          !t.versions.some((row) => row.status === "approved"),
-      )
-      .map((t) => ({ id: t.id, title: t.title }));
-  }, [project, userId, accessKind, isSuperadmin]);
 
   const canAddTracks = accessKind === "admin" || accessKind === "composer" || isSuperadmin;
 
@@ -79,9 +51,7 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
     setStatus("");
     setBusy(false);
     setFile(null);
-    setMode(null);
     setTitle("");
-    setTrackId("");
     if (inputRef.current) inputRef.current.value = "";
 
     let cancelled = false;
@@ -113,7 +83,6 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
 
   useEffect(() => {
     if (!open || !projectId) {
-      setProject(null);
       setAccessKind("");
       return;
     }
@@ -125,12 +94,11 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
         const json = await res.json();
         if (!res.ok) throw new Error(json.error ?? "Could not load project");
         if (cancelled) return;
-        setProject(json.project as ProjectDto);
+        void (json.project as ProjectDto);
         setAccessKind(String(json.access ?? ""));
       })
       .catch((err) => {
         if (!cancelled) {
-          setProject(null);
           setAccessKind("");
           setError(err instanceof Error ? err.message : "Could not load project");
         }
@@ -142,20 +110,6 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
       cancelled = true;
     };
   }, [open, projectId]);
-
-  useEffect(() => {
-    if (mode === "version" && versionTargets.length === 0) {
-      setMode(null);
-      setTrackId("");
-      return;
-    }
-    if (mode === "version" && trackId && !versionTargets.some((t) => t.id === trackId)) {
-      setTrackId(versionTargets[0]?.id ?? "");
-    }
-    if (mode === "version" && !trackId && versionTargets[0]) {
-      setTrackId(versionTargets[0].id);
-    }
-  }, [mode, versionTargets, trackId]);
 
   useEffect(() => {
     if (!open) return;
@@ -177,82 +131,44 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
   }
 
   async function confirmUpload() {
-    if (!file || !projectId || !project || !mode) return;
-    if (mode === "new" && !canAddTracks) {
+    if (!file || !projectId) return;
+    if (!canAddTracks) {
       setError("You cannot add new tracks to this project");
       return;
-    }
-    if (mode === "version") {
-      if (!trackId || !versionTargets.some((t) => t.id === trackId)) {
-        setError("Choose a track that can accept a new version");
-        return;
-      }
     }
     const trackTitle = title.trim() || titleFromFilename(file.name);
     setBusy(true);
     setError("");
     try {
-      let outTrackId = trackId;
-      let outVersionId = "";
-      if (mode === "version") {
-        setStatus(`Uploading version to track…`);
-        if (await spacesEnabled()) {
-          const json = await uploadVersionToSpaces({
-            file,
-            projectId,
-            trackId,
-            onStatus: setStatus,
-          });
-          outTrackId = json.trackId;
-          outVersionId = json.version.id;
-        } else {
-          const data = new FormData();
-          data.set("projectId", projectId);
-          data.set("trackId", trackId);
-          setStatus(`Converting ${file.name} to MP3…`);
-          await attachPlaybackFile(data, file, (ratio) => {
-            setStatus(`Converting… ${Math.round(ratio * 100)}%`);
-          });
-          setStatus(`Uploading…`);
-          const res = await fetch("/api/upload", { method: "POST", body: data });
-          const json = await res.json();
-          if (!res.ok) throw new Error(json.error ?? "Upload failed");
-          outTrackId = json.trackId;
-          outVersionId = json.version.id;
-        }
+      let outTrackId = "";
+      setStatus(`Uploading ${trackTitle}…`);
+      if (await spacesEnabled()) {
+        const json = await uploadVersionToSpaces({
+          file,
+          projectId,
+          title: trackTitle,
+          onStatus: setStatus,
+        });
+        outTrackId = json.trackId;
       } else {
+        const data = new FormData();
+        data.set("projectId", projectId);
+        data.set("title", trackTitle);
+        setStatus(`Converting ${trackTitle} to MP3…`);
+        await attachPlaybackFile(data, file, (ratio) => {
+          setStatus(`Converting… ${Math.round(ratio * 100)}%`);
+        });
         setStatus(`Uploading ${trackTitle}…`);
-        if (await spacesEnabled()) {
-          const json = await uploadVersionToSpaces({
-            file,
-            projectId,
-            title: trackTitle,
-            onStatus: setStatus,
-          });
-          outTrackId = json.trackId;
-          outVersionId = json.version.id;
-        } else {
-          const data = new FormData();
-          data.set("projectId", projectId);
-          data.set("title", trackTitle);
-          setStatus(`Converting ${trackTitle} to MP3…`);
-          await attachPlaybackFile(data, file, (ratio) => {
-            setStatus(`Converting… ${Math.round(ratio * 100)}%`);
-          });
-          setStatus(`Uploading ${trackTitle}…`);
-          const res = await fetch("/api/upload", { method: "POST", body: data });
-          const json = await res.json();
-          if (!res.ok) throw new Error(json.error ?? "Upload failed");
-          outTrackId = json.trackId;
-          outVersionId = json.version.id;
-        }
+        const res = await fetch("/api/upload", { method: "POST", body: data });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error ?? "Upload failed");
+        outTrackId = json.trackId;
       }
 
       onClose();
       window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
       router.push(`/projects/${projectId}?track=${encodeURIComponent(outTrackId)}`);
       router.refresh();
-      void outVersionId;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -263,19 +179,12 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
 
   if (!open) return null;
 
-  const confirmLabel =
-    mode === "version"
-      ? `Upload version${trackId ? ` to ${versionTargets.find((t) => t.id === trackId)?.title ?? "track"}` : ""}`
-      : mode === "new"
-        ? `Upload new track${title.trim() ? ` “${title.trim()}”` : ""}`
-        : "Choose new track or new version";
-
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <button
         type="button"
         className="absolute inset-0 bg-black/70"
-        aria-label="Close upload"
+        aria-label="Close"
         disabled={busy}
         onClick={() => {
           if (!busy) onClose();
@@ -289,9 +198,9 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
-            <p className="type-section">Upload</p>
+            <p className="type-section">New track</p>
             <h2 id="upload-modal-title" className="text-base font-medium text-ink">
-              Add audio
+              Upload a mix
             </h2>
           </div>
           <button
@@ -380,67 +289,20 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
             />
           </div>
 
-          <div className="space-y-2">
-            <p className="type-section">This file is</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={busy || loadingProject || !project || !canAddTracks}
-                onClick={() => setMode("new")}
-                className={`type-ui rounded-md border px-3 py-2.5 disabled:opacity-40 ${
-                  mode === "new"
-                    ? "border-brass bg-brass-dim text-brass"
-                    : "border-line bg-bg text-mute hover:border-brass hover:text-ink"
-                }`}
-              >
-                New track
-              </button>
-              <button
-                type="button"
-                disabled={busy || loadingProject || !project || versionTargets.length === 0}
-                title={versionTargets.length === 0 ? "No open tracks accept a new version" : undefined}
-                onClick={() => setMode("version")}
-                className={`type-ui rounded-md border px-3 py-2.5 disabled:opacity-40 ${
-                  mode === "version"
-                    ? "border-brass bg-brass-dim text-brass"
-                    : "border-line bg-bg text-mute hover:border-brass hover:text-ink"
-                }`}
-              >
-                New version
-              </button>
-            </div>
-          </div>
+          <label className="block space-y-1.5">
+            <span className="type-section">Track title</span>
+            <input
+              value={title}
+              disabled={busy}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-md border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-brass disabled:opacity-40"
+              placeholder="Track title"
+            />
+          </label>
 
-          {mode === "new" && (
-            <label className="block space-y-1.5">
-              <span className="type-section">Track title</span>
-              <input
-                value={title}
-                disabled={busy}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-md border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-brass disabled:opacity-40"
-                placeholder="Track title"
-              />
-            </label>
-          )}
-
-          {mode === "version" && (
-            <label className="block space-y-1.5">
-              <span className="type-section">Track</span>
-              <select
-                value={trackId}
-                disabled={busy || versionTargets.length === 0}
-                onChange={(e) => setTrackId(e.target.value)}
-                className="w-full rounded-md border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-brass disabled:opacity-40"
-              >
-                {versionTargets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {!loadingProject && projectId && !canAddTracks ? (
+            <p className="text-sm text-rose-300">You cannot add new tracks to this project.</p>
+          ) : null}
 
           {error && <p className="text-sm text-rose-300">{error}</p>}
           {status && <p className="text-sm text-mute">{status}</p>}
@@ -457,22 +319,13 @@ export function UploadModal({ open, onClose, userId, isSuperadmin = false }: Pro
           </button>
           <button
             type="button"
-            disabled={
-              busy ||
-              !file ||
-              !projectId ||
-              !mode ||
-              loadingProject ||
-              (mode === "new" && !canAddTracks) ||
-              (mode === "version" && !trackId)
-            }
+            disabled={busy || !file || !projectId || loadingProject || !canAddTracks}
             onClick={() => void confirmUpload()}
             className="type-ui rounded-md bg-brass px-3.5 py-2 text-bg disabled:opacity-40"
           >
-            {busy ? "Uploading…" : "Confirm upload"}
+            {busy ? "Uploading…" : "Upload track"}
           </button>
         </div>
-        <p className="px-4 pb-3 text-[11px] text-mute">{confirmLabel}</p>
       </div>
     </div>
   );

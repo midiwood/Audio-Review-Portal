@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Files rail mockups — Audio Review</title>
+  <style>
+    :root {
+      --bg: #0b0b0c;
+      --surface: #141416;
+      --surface-2: #1c1c1f;
+      --line: #2a2a2e;
+      --ink: #f3f1ec;
+      --mute: #9a9790;
+      --brass: #d4a054;
+      --brass-dim: #d4a05422;
+      --emerald: #6ee7b7;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      min-height: 100%;
+    }
+
+    .page {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 4rem;
+    }
+
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--brass);
+      margin: 0 0 0.35rem;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 560;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.4rem;
+    }
+
+    .note {
+      color: var(--mute);
+      font-size: 0.85rem;
+      margin: 0 0 1.5rem;
+      max-width: 40rem;
+    }
+
+    .variant {
+      margin-bottom: 2rem;
+    }
+
+    .variant h2 {
+      font-size: 0.8rem;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--mute);
+      margin: 0 0 0.35rem;
+    }
+
+    .blurb {
+      color: var(--mute);
+      font-size: 0.8rem;
+      margin: 0 0 0.75rem;
+    }
+
+    /* Mini track card context — matches B rail width */
+    .card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 8.5rem;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .main {
+      padding: 0.85rem 1rem;
+      border-right: 1px solid var(--line);
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .main .title {
+      margin: 0 0 0.65rem;
+      font-size: 0.9rem;
+      font-weight: 550;
+    }
+
+    .wave {
+      height: 36px;
+      border-radius: 6px;
+      background:
+        repeating-linear-gradient(
+          90deg,
+          #3a3a40 0 2px,
+          transparent 2px 4px
+        );
+      background-size: 4px 100%;
+      opacity: 0.7;
+    }
+
+    .rail {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.75rem 0.65rem;
+      background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+    }
+
+    .rail-label {
+      display: block;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--mute);
+      margin-bottom: 0.35rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 0.15rem 0.5rem;
+      font-size: 11px;
+      font-weight: 600;
+      background: #064e3b99;
+      color: var(--emerald);
+    }
+
+    /* —— Shared file chip styles —— */
+    .files {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      min-width: 0;
+    }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      min-width: 0;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.2rem;
+      height: 1.65rem;
+      min-width: 1.65rem;
+      padding: 0 0.4rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--mute);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.12s, color 0.12s, background 0.12s;
+    }
+
+    .chip:hover {
+      border-color: var(--brass);
+      color: var(--brass);
+    }
+
+    .chip.on {
+      border-color: var(--brass);
+      background: var(--brass-dim);
+      color: var(--brass);
+    }
+
+    .chip.ghost {
+      border-style: dashed;
+      color: var(--mute);
+      opacity: 0.7;
+    }
+
+    .chip.ghost:hover {
+      opacity: 1;
+    }
+
+    .chip.wide {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .chip svg {
+      width: 12px;
+      height: 12px;
+      fill: currentColor;
+      flex-shrink: 0;
+    }
+
+    .chip .fmt {
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
+    .count {
+      font-size: 9px;
+      font-weight: 700;
+      opacity: 0.8;
+      margin-left: 0.05rem;
+    }
+
+    .hint {
+      font-size: 10px;
+      color: var(--mute);
+      margin: 0;
+      line-height: 1.3;
+    }
+
+    /* Current (for comparison) */
+    .current-mp3 {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      height: 1.75rem;
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--mute);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .current-finals {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 1.75rem;
+      width: 100%;
+      padding: 0 0.5rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--mute);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .footer-hint {
+      color: var(--mute);
+      font-size: 0.8rem;
+      margin-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <p class="eyebrow">Mockup</p>
+    <h1>Files rail</h1>
+    <p class="note">
+      Right-hand meta rail only — status stays as-is. Goal: one quiet “Files” strip with format icons,
+      stem presence, download-all, and upload — instead of the current stacked MP3 + Finals buttons.
+    </p>
+
+    <!-- CURRENT -->
+    <section class="variant">
+      <h2>Current</h2>
+      <p class="blurb">Two full-width labeled buttons. Feels stacked / busy for the narrow rail.</p>
+      <div class="card">
+        <div class="main">
+          <p class="title">Opening Theme — Cold Open</p>
+          <div class="wave"></div>
+        </div>
+        <aside class="rail">
+          <div>
+            <span class="rail-label">Status</span>
+            <span class="badge">Approved</span>
+          </div>
+          <div>
+            <span class="rail-label">Files</span>
+            <div class="files">
+              <div class="current-mp3">↓ MP3</div>
+              <div class="current-finals">Finals <span>▾</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- A -->
+    <section class="variant">
+      <h2>A — Icon strip</h2>
+      <p class="blurb">
+        One row of format chips (MP3 / WAV / Stems). Download-all and upload sit as icons on the end.
+        Missing formats stay dashed / muted. Clicking a chip downloads that asset; stems chip opens the list.
+      </p>
+      <div class="card">
+        <div class="main">
+          <p class="title">Opening Theme — Cold Open</p>
+          <div class="wave"></div>
+        </div>
+        <aside class="rail">
+          <div>
+            <span class="rail-label">Status</span>
+            <span class="badge">Approved</span>
+          </div>
+          <div>
+            <span class="rail-label">Files</span>
+            <div class="files">
+              <div class="file-row">
+                <a class="chip" href="#" title="Download MP3" aria-label="Download MP3">
+                  <span class="fmt">MP3</span>
+                </a>
+                <a class="chip" href="#" title="Download WAV" aria-label="Download WAV">
+                  <span class="fmt">WAV</span>
+                </a>
+                <button type="button" class="chip" title="3 stems" aria-label="Stems, 3 files">
+                  <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2z"/></svg>
+                  <span class="count">3</span>
+                </button>
+                <button type="button" class="chip" title="Download all" aria-label="Download all">
+                  <svg viewBox="0 0 24 24"><path d="M12 3v10.2L8.4 9.6 7 11l5 5 5-5-1.4-1.4-3.6 3.6V3h-2Zm-7 16v2h14v-2H5Z"/></svg>
+                </button>
+                <button type="button" class="chip" title="Upload finals & stems" aria-label="Upload finals">
+                  <svg viewBox="0 0 24 24"><path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 3v2h14v-2H5Z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- B -->
+    <section class="variant">
+      <h2>B — Formats + actions</h2>
+      <p class="blurb">
+        Formats on the first row; download-all + upload on a second quieter row. More breathing room
+        in the narrow column, still reads as one Files block.
+      </p>
+      <div class="card">
+        <div class="main">
+          <p class="title">Opening Theme — Cold Open</p>
+          <div class="wave"></div>
+        </div>
+        <aside class="rail">
+          <div>
+            <span class="rail-label">Status</span>
+            <span class="badge">Approved</span>
+          </div>
+          <div>
+            <span class="rail-label">Files</span>
+            <div class="files">
+              <div class="file-row">
+                <a class="chip" href="#" title="Download MP3"><span class="fmt">MP3</span></a>
+                <a class="chip" href="#" title="Download WAV"><span class="fmt">WAV</span></a>
+                <button type="button" class="chip" title="Stems">
+                  <span class="fmt">STEM</span>
+                  <span class="count">3</span>
+                </button>
+              </div>
+              <div class="file-row">
+                <button type="button" class="chip wide" title="Download all">
+                  <svg viewBox="0 0 24 24"><path d="M12 3v10.2L8.4 9.6 7 11l5 5 5-5-1.4-1.4-3.6 3.6V3h-2Zm-7 16v2h14v-2H5Z"/></svg>
+                  <span class="fmt">All</span>
+                </button>
+                <button type="button" class="chip" title="Upload finals & stems">
+                  <svg viewBox="0 0 24 24"><path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 3v2h14v-2H5Z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- C -->
+    <section class="variant">
+      <h2>C — Presence dots</h2>
+      <p class="blurb">
+        Chips only show what’s available (no empty WAV). Stem count badge. Upload remains a dashed add control
+        so owners always have a place to drop finals.
+      </p>
+      <div class="card">
+        <div class="main">
+          <p class="title">Handpan-Demo3 Mix1</p>
+          <div class="wave"></div>
+        </div>
+        <aside class="rail">
+          <div>
+            <span class="rail-label">Status</span>
+            <span class="badge">Approved</span>
+          </div>
+          <div>
+            <span class="rail-label">Files</span>
+            <div class="files">
+              <div class="file-row">
+                <a class="chip" href="#" title="Download MP3"><span class="fmt">MP3</span></a>
+                <!-- no WAV yet — omitted -->
+                <button type="button" class="chip" title="2 stems">
+                  <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2z"/></svg>
+                  <span class="count">2</span>
+                </button>
+                <button type="button" class="chip" title="Download all">
+                  <svg viewBox="0 0 24 24"><path d="M12 3v10.2L8.4 9.6 7 11l5 5 5-5-1.4-1.4-3.6 3.6V3h-2Zm-7 16v2h14v-2H5Z"/></svg>
+                </button>
+                <button type="button" class="chip ghost" title="Upload finals & stems">
+                  <svg viewBox="0 0 24 24"><path d="M11 11V6h2v5h5v2h-5v5h-2v-5H6v-2h5z"/></svg>
+                </button>
+              </div>
+              <p class="hint">WAV not uploaded yet</p>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- D -->
+    <section class="variant">
+      <h2>D — Compact toolbar</h2>
+      <p class="blurb">
+        Tightest: MP3 · WAV · stems count as text chips, then icon-only download-all and upload.
+        No “Finals” label at all — the Files heading owns the section.
+      </p>
+      <div class="card">
+        <div class="main">
+          <p class="title">End Credits (String Pass)</p>
+          <div class="wave"></div>
+        </div>
+        <aside class="rail">
+          <div>
+            <span class="rail-label">Status</span>
+            <span class="badge">Approved</span>
+          </div>
+          <div>
+            <span class="rail-label">Files</span>
+            <div class="files">
+              <div class="file-row">
+                <a class="chip on" href="#" title="Download MP3"><span class="fmt">MP3</span></a>
+                <a class="chip" href="#" title="Download WAV"><span class="fmt">WAV</span></a>
+                <button type="button" class="chip" title="Open stems">
+                  <span class="fmt">×4</span>
+                </button>
+                <span style="flex:1"></span>
+                <button type="button" class="chip" title="Download all" aria-label="Download all">
+                  <svg viewBox="0 0 24 24"><path d="M12 3v10.2L8.4 9.6 7 11l5 5 5-5-1.4-1.4-3.6 3.6V3h-2Zm-7 16v2h14v-2H5Z"/></svg>
+                </button>
+                <button type="button" class="chip ghost" title="Upload" aria-label="Upload finals">
+                  <svg viewBox="0 0 24 24"><path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 3v2h14v-2H5Z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <p class="footer-hint">
+      Open <code>mockups/files-rail.html</code> in a browser. Prefer A, B, C, or D (or a hybrid) and we can wire it into the track rail.
+    </p>
+  </div>
+</body>
+</html>

@@ -195,6 +195,7 @@ function migrateSchema(sqlite: SqliteDatabase) {
   }
   if (columns(sqlite, "tracks").length > 0) {
     changed = ensureColumn(sqlite, "tracks", "composer_id", "TEXT") || changed;
+    changed = ensureColumn(sqlite, "tracks", "committed_at", "INTEGER") || changed;
     changed = ensureColumn(sqlite, "tracks", "deleted_at", "INTEGER") || changed;
   }
   if (columns(sqlite, "versions").length > 0) {

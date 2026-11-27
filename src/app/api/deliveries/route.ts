@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getSessionUser, accessContextFor } from "@/lib/auth";
-import { canManageTrackMedia, createDelivery, isTrackApproved } from "@/lib/data";
+import { canManageTrackMedia, createDelivery, isTrackApproved, isTrackCommitted } from "@/lib/data";
 import { extensionFor } from "@/lib/format";
 import { jsonError } from "@/lib/http";
 import { storedFilePath } from "@/lib/paths";
@@ -28,11 +28,15 @@ export async function POST(request: Request) {
   const trackId = String(form.get("trackId") ?? "").trim();
   const kind = String(form.get("kind") ?? "").trim() as DeliveryKind;
   if (!trackId) return jsonError("Track is required");
-  if (kind !== "final" && kind !== "stem") return jsonError("Kind must be final or stem");
+  if (kind === "final") {
+    return jsonError("The approved mix is the final. Upload stems only.", 400);
+  }
+  if (kind !== "stem") return jsonError("Kind must be stem");
 
   const access = canManageTrackMedia(user.userId, trackId, ctx);
-  if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
-  if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
+  if (!access) return jsonError("Only the track owner can upload stems", 403);
+  if (isTrackCommitted(trackId)) return jsonError("This track is committed. Uncommit to upload files.", 403);
+  if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading stems");
 
   const files = form.getAll("file").filter((item): item is File => item instanceof File && item.size > 0);
   if (files.length === 0) return jsonError("Audio or zip files are required");

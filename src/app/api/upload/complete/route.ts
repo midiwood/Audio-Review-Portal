@@ -6,6 +6,7 @@ import {
   getProjectAccess,
   getTrack,
   isTrackApproved,
+  isTrackCommitted,
 } from "@/lib/data";
 import { titleFromFilename } from "@/lib/format";
 import { jsonError } from "@/lib/http";
@@ -45,6 +46,9 @@ export async function POST(request: Request) {
     const write = canManageTrackMedia(user.userId, trackId, ctx);
     if (!write || write.project.id !== projectId) {
       return jsonError("Only the track owner can add versions", 403);
+    }
+    if (isTrackCommitted(trackId)) {
+      return jsonError("This track is committed. Uncommit to add versions.", 403);
     }
     if (isTrackApproved(trackId)) {
       return jsonError("This track is approved. Upload finals and stems instead.", 403);
