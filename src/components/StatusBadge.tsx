@@ -33,8 +33,8 @@ export const STUDIO_STATUSES = [
   "rejected",
 ] as const satisfies readonly VersionStatus[];
 
-/** Track owners: approve delivery mix, mark needs changes, or reject. */
-export const OWNER_STATUSES = ["changes_requested", "approved", "rejected"] as const satisfies readonly VersionStatus[];
+/** Track composers: request changes or reject. Only the project owner can approve. */
+export const OWNER_STATUSES = ["changes_requested", "rejected"] as const satisfies readonly VersionStatus[];
 
 export function StatusDropdown({
   status,

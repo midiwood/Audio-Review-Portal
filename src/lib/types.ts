@@ -111,6 +111,8 @@ export type TrackDto = {
   /** Unread comment notification for the current viewer. */
   hasNewComment: boolean;
   createdAt: number;
+  /** Delivery package locked — finals/stems committed. */
+  committedAt: number | null;
   versions: VersionDto[];
   references: ReferenceDto[];
   deliveries: DeliveryDto[];
@@ -139,7 +141,7 @@ export type ProjectListItem = {
   ownership: "owned" | "shared" | "label";
 };
 
-/** Flattened track row for the cross-project Library view. */
+/** Approved track row for the owner Library (cross-project). */
 export type LibraryTrackDto = {
   id: string;
   title: string;
@@ -153,6 +155,7 @@ export type LibraryTrackDto = {
   durationSeconds: number | null;
   originalFilename: string;
   unread: boolean;
+  committedAt: number | null;
   href: string;
 };
 

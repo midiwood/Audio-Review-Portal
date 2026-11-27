@@ -59,6 +59,8 @@ export const tracks = sqliteTable("tracks", {
   composerId: text("composer_id").references(() => users.id),
   title: text("title").notNull(),
   createdAt: integer("created_at").notNull(),
+  /** When set, delivery package is locked (no new versions / file edits). */
+  committedAt: integer("committed_at"),
   deletedAt: integer("deleted_at"),
 });
 

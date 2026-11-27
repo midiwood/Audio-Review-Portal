@@ -1,150 +1,210 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
-import { StatusBadge } from "@/components/StatusBadge";
+import { useEffect, useMemo, useState } from "react";
+import { WaveformPlayer } from "@/components/player/WaveformPlayer";
 import { audioUrl } from "@/lib/audio-format";
 import { formatTime } from "@/lib/format";
 import type { LibraryTrackDto } from "@/lib/types";
 
 export function LibraryTrackList({ tracks }: { tracks: LibraryTrackDto[] }) {
-  const [query, setQuery] = useState("");
-  const [playingId, setPlayingId] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [keepPlaying, setKeepPlaying] = useState(false);
+
+  const projects = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const track of tracks) {
+      if (!byId.has(track.projectId)) byId.set(track.projectId, track.projectName);
+    }
+    return [...byId.entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }, [tracks]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return tracks;
-    return tracks.filter(
-      (track) =>
-        track.title.toLowerCase().includes(q) ||
-        track.composerName.toLowerCase().includes(q) ||
-        track.projectName.toLowerCase().includes(q),
-    );
-  }, [tracks, query]);
+    if (projectFilter === "all") return tracks;
+    return tracks.filter((track) => track.projectId === projectFilter);
+  }, [tracks, projectFilter]);
 
-  function stopPlayback() {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    setPlayingId(null);
-  }
-
-  async function togglePlay(track: LibraryTrackDto) {
-    if (!track.versionId) return;
-    if (playingId === track.id) {
-      stopPlayback();
+  function playTrack(id: string) {
+    if (id === activeId && keepPlaying) {
+      setKeepPlaying(false);
       return;
     }
-    let audio = audioRef.current;
-    if (!audio) {
-      audio = new Audio();
-      audioRef.current = audio;
-      audio.addEventListener("ended", () => setPlayingId(null));
-    }
-    audio.pause();
-    audio.src = audioUrl(track.versionId);
-    setPlayingId(track.id);
-    try {
-      await audio.play();
-    } catch {
-      setPlayingId(null);
-    }
+    setActiveId(id);
+    setKeepPlaying(true);
   }
+
+  useEffect(() => {
+    if (activeId && !filtered.some((track) => track.id === activeId)) {
+      setActiveId(null);
+      setKeepPlaying(false);
+    }
+  }, [activeId, filtered]);
+
+  useEffect(() => {
+    function isTypingTarget(el: EventTarget | null) {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
+    }
+
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      if (filtered.length === 0) return;
+
+      e.preventDefault();
+      const delta = e.key === "ArrowUp" ? -1 : 1;
+      const idx = activeId ? filtered.findIndex((track) => track.id === activeId) : -1;
+      const nextIdx = idx < 0 ? (delta > 0 ? 0 : filtered.length - 1) : idx + delta;
+      if (nextIdx < 0 || nextIdx >= filtered.length) return;
+      const next = filtered[nextIdx];
+      setActiveId(next.id);
+      if (keepPlaying) setKeepPlaying(true);
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-track-id="${next.id}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    }
+
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeId, filtered, keepPlaying]);
 
   if (tracks.length === 0) {
     return (
       <p className="text-sm text-mute">
-        No tracks yet.{" "}
+        No approved tracks yet. Approve a mix in a{" "}
         <Link href="/projects" className="text-brass hover:underline">
-          Open a project
+          project
         </Link>{" "}
-        to upload.
+        and it will show up here.
       </p>
     );
   }
 
   return (
     <div className="space-y-4">
-      <input
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search title, composer, or project…"
-        className="w-full rounded-md border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-brass"
-      />
-      {filtered.length === 0 ? (
-        <p className="text-sm text-mute">No matches.</p>
-      ) : (
-        <ul className="divide-y divide-line">
-          {filtered.map((track) => {
-            const isPlaying = playingId === track.id;
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="type-ui text-mute" htmlFor="library-project-filter">
+          Project
+        </label>
+        <select
+          id="library-project-filter"
+          value={projectFilter}
+          onChange={(e) => {
+            setProjectFilter(e.target.value);
+            setActiveId(null);
+            setKeepPlaying(false);
+          }}
+          className="rounded-md border border-line bg-bg px-3 py-1.5 text-sm text-ink outline-none focus:border-brass"
+        >
+          <option value="all">All projects ({tracks.length})</option>
+          {projects.map((project) => {
+            const count = tracks.filter((t) => t.projectId === project.id).length;
             return (
-              <li key={track.id} className="group flex items-center gap-3 py-2.5">
+              <option key={project.id} value={project.id}>
+                {project.name} ({count})
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <p className="text-sm text-mute">No approved tracks in this project.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {filtered.map((track) => {
+            const selected = activeId === track.id;
+            const playing = selected && keepPlaying;
+            const clips = [{ id: track.versionId, url: audioUrl(track.versionId), comments: [] }];
+            return (
+              <li
+                key={track.id}
+                data-track-id={track.id}
+                className={`flex h-14 items-center gap-3 overflow-hidden rounded-lg border px-2.5 transition sm:gap-4 sm:px-3 ${
+                  selected
+                    ? "border-brass/50 bg-surface shadow-[0_0_0_1px_rgba(212,160,84,0.2)]"
+                    : "border-line bg-surface"
+                }`}
+              >
                 <button
                   type="button"
-                  onClick={() => void togglePlay(track)}
-                  disabled={!track.versionId}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink hover:bg-brass hover:text-bg disabled:opacity-40"
-                  aria-label={isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+                  onClick={() => playTrack(track.id)}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition ${
+                    playing ? "bg-brass text-bg" : "bg-surface-2 text-ink hover:bg-brass-dim hover:text-brass"
+                  }`}
+                  aria-label={playing ? `Pause ${track.title}` : `Play ${track.title}`}
                 >
-                  {isPlaying ? (
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden>
+                  {playing ? (
+                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden>
                       <path d="M7 5h4v14H7V5Zm6 0h4v14h-4V5Z" />
                     </svg>
                   ) : (
-                    <svg viewBox="0 0 24 24" className="ml-0.5 h-4 w-4 fill-current" aria-hidden>
+                    <svg viewBox="0 0 24 24" className="ml-0.5 h-3.5 w-3.5 fill-current" aria-hidden>
                       <path d="M8 5.14v13.72L19 12 8 5.14Z" />
                     </svg>
                   )}
                 </button>
 
-                {track.composerAvatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={track.composerAvatarUrl}
-                    alt=""
-                    className="hidden h-9 w-9 shrink-0 rounded-full object-cover sm:block"
+                <p
+                  className={`w-[8.5rem] shrink-0 truncate text-sm font-medium sm:w-40 md:w-52 ${
+                    selected ? "text-brass" : "text-ink"
+                  }`}
+                  title={track.title}
+                >
+                  {track.title}
+                </p>
+
+                <p
+                  className="hidden w-28 shrink-0 truncate text-xs text-mute sm:block md:w-40"
+                  title={track.projectName}
+                >
+                  {track.projectName}
+                </p>
+
+                <div className="min-h-0 min-w-0 flex-1 self-stretch py-2.5">
+                  <WaveformPlayer
+                    inline
+                    live={selected}
+                    clips={clips}
+                    activeId={track.versionId}
+                    autoplay={playing}
+                    onTime={() => {}}
+                    onPlaying={(isPlaying) => {
+                      if (selected) setKeepPlaying(isPlaying);
+                    }}
+                    onActivate={() => playTrack(track.id)}
                   />
-                ) : (
-                  <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-xs text-ink sm:flex">
-                    {track.composerName.slice(0, 1).toUpperCase()}
-                  </span>
-                )}
-
-                <Link href={track.href} className="min-w-0 flex-1 hover:text-brass">
-                  <p className="truncate font-medium text-ink group-hover:text-brass">{track.title}</p>
-                  <p className="truncate text-xs text-mute">
-                    {track.composerName}
-                    <span className="text-mute/50"> · </span>
-                    {track.projectName}
-                    <span className="text-mute/50"> · </span>
-                    v{track.versionNumber}
-                    {track.unread ? <span className="text-brass"> · new</span> : null}
-                  </p>
-                </Link>
-
-                <div className="hidden shrink-0 sm:block">
-                  <StatusBadge status={track.status} compact />
                 </div>
 
                 <span className="type-mono w-10 shrink-0 text-right text-mute">
                   {track.durationSeconds != null ? formatTime(track.durationSeconds) : "—"}
                 </span>
 
-                <a
-                  href={audioUrl(track.versionId, undefined, "download")}
-                  download={track.originalFilename}
-                  className="shrink-0 rounded-md p-2 text-mute hover:text-brass"
-                  aria-label={`Download ${track.title}`}
-                  title="Download"
+                {track.committedAt != null ? (
+                  <span className="type-ui hidden shrink-0 rounded-full bg-emerald-950/60 px-1.5 py-0.5 text-emerald-300 sm:inline-flex">
+                    Committed
+                  </span>
+                ) : null}
+
+                <Link
+                  href={track.href}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-mute hover:bg-surface-2 hover:text-brass"
+                  title={`Open in ${track.projectName}`}
+                  aria-label={`Open ${track.title} in ${track.projectName}`}
                 >
                   <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden>
-                    <path d="M12 3v10.2L8.4 9.6 7 11l5 5 5-5-1.4-1.4-3.6 3.6V3h-2Zm-7 16v2h14v-2H5Z" />
+                    <path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3ZM5 5h6v2H7v10h10v-4h2v6H5V5Z" />
                   </svg>
-                </a>
+                </Link>
               </li>
             );
           })}

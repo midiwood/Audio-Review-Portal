@@ -1,5 +1,11 @@
 import { getSessionUser, accessContextFor } from "@/lib/auth";
-import { canAccessDeliveries, canManageTrackMedia, deleteDelivery, getDeliveryAccess } from "@/lib/data";
+import {
+  canAccessDeliveries,
+  canManageTrackMedia,
+  deleteDelivery,
+  getDeliveryAccess,
+  isTrackCommitted,
+} from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { removeStoredAudio } from "@/lib/playback";
 import { redirectOrStreamStoredFile } from "@/lib/stored-audio";
@@ -35,6 +41,9 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
   if (!access) return jsonError("Not found", 404);
   if (!canManageTrackMedia(user.userId, access.track.id, ctx)) {
     return jsonError("Only the track owner can remove finals and stems", 403);
+  }
+  if (isTrackCommitted(access.track.id)) {
+    return jsonError("This track is committed. Uncommit to remove files.", 403);
   }
   const storedFilename = deleteDelivery(id);
   if (storedFilename) await removeStoredAudio(storedFilename);

@@ -16,6 +16,10 @@ type Props = {
   /** Pill kept in view — the selected or default version. */
   focusId?: string;
   onSelect: (id: string) => void;
+  /** Show + control to upload another mix version. */
+  canAddVersion?: boolean;
+  onAddVersionFile?: (file: File) => void;
+  addVersionDisabled?: boolean;
 };
 
 const FADE = "0.875rem";
@@ -36,8 +40,21 @@ function Arrow({ dir, enabled, onClick }: { dir: "left" | "right"; enabled: bool
   );
 }
 
-export function VersionPills({ versions, selectedId, focusId, onSelect }: Props) {
+function isAudioFile(file: File) {
+  return file.type.startsWith("audio/") || /\.(mp3|wav|flac|aac|m4a|ogg|aiff|aif)$/i.test(file.name);
+}
+
+export function VersionPills({
+  versions,
+  selectedId,
+  focusId,
+  onSelect,
+  canAddVersion = false,
+  onAddVersionFile,
+  addVersionDisabled = false,
+}: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -127,6 +144,40 @@ export function VersionPills({ versions, selectedId, focusId, onSelect }: Props)
         })}
       </div>
       {overflowing && <Arrow dir="right" enabled={canRight} onClick={() => page(1)} />}
+      {canAddVersion && onAddVersionFile ? (
+        <>
+          <button
+            type="button"
+            disabled={addVersionDisabled}
+            onClick={() => fileRef.current?.click()}
+            className="type-ui flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-dashed border-line text-mute transition hover:border-brass hover:text-brass disabled:opacity-40"
+            title="Upload new version"
+            aria-label="Upload new version"
+          >
+            <svg viewBox="0 0 24 24" className="h-3 w-3 fill-current" aria-hidden>
+              <path d="M11 11V6h2v5h5v2h-5v5h-2v-5H6v-2h5z" />
+            </svg>
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="audio/*"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              if (!isAudioFile(file)) {
+                window.alert("Please choose an audio file");
+                return;
+              }
+              onAddVersionFile(file);
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

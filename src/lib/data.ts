@@ -579,6 +579,7 @@ function assembleProject(
         unread: trackVersions.some((version) => version.unread),
         hasNewComment: false,
         createdAt: track.createdAt,
+        committedAt: track.committedAt ?? null,
         versions: trackVersions,
         references: (referencesByTrack.get(track.id) ?? []).sort((a, b) => a.createdAt - b.createdAt),
         deliveries: (deliveriesByTrack.get(track.id) ?? []).sort((a, b) => a.createdAt - b.createdAt),
@@ -846,7 +847,10 @@ export function listProjectsForUser(userId: string, ctx?: DataAccessContext): Pr
   return [...owned, ...labelFeed, ...shared].sort((a, b) => b.createdAt - a.createdAt);
 }
 
-/** Tracks the user can open — owned projects (studio-visible) plus their own composer tracks on shared projects. */
+/**
+ * Approved tracks across projects the viewer owns (label / subscriber / staff feed).
+ * Used by the owner Library — not shared composer uploads on other studios.
+ */
 export function listTracksForUser(userId: string, ctx?: DataAccessContext): LibraryTrackDto[] {
   const db = getDb();
   const me = findUserById(userId);
@@ -855,7 +859,7 @@ export function listTracksForUser(userId: string, ctx?: DataAccessContext): Libr
   const feedOwnerIds =
     myPlan === "staff" && me?.labelId ? [userId, me.labelId] : [userId];
 
-  const ownedRows = db
+  const trackRows = db
     .select({
       trackId: tracks.id,
       title: tracks.title,
@@ -864,6 +868,7 @@ export function listTracksForUser(userId: string, ctx?: DataAccessContext): Libr
       projectName: projects.name,
       projectOwnerId: projects.ownerId,
       trackCreatedAt: tracks.createdAt,
+      committedAt: tracks.committedAt,
       composerName: users.name,
       composerEmail: users.email,
       composerAvatarFilename: users.avatarFilename,
@@ -881,55 +886,21 @@ export function listTracksForUser(userId: string, ctx?: DataAccessContext): Libr
     )
     .all();
 
-  const sharedRows = db
-    .select({
-      trackId: tracks.id,
-      title: tracks.title,
-      composerId: tracks.composerId,
-      projectId: projects.id,
-      projectName: projects.name,
-      projectOwnerId: projects.ownerId,
-      trackCreatedAt: tracks.createdAt,
-      composerName: users.name,
-      composerEmail: users.email,
-      composerAvatarFilename: users.avatarFilename,
-    })
-    .from(tracks)
-    .innerJoin(projects, eq(tracks.projectId, projects.id))
-    .innerJoin(
-      projectMembers,
-      and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, userId)),
-    )
-    .leftJoin(users, eq(tracks.composerId, users.id))
-    .where(
-      and(
-        isNull(projects.deletedAt),
-        isNull(tracks.deletedAt),
-        ne(projects.ownerId, userId),
-        eq(tracks.composerId, userId),
-      ),
-    )
-    .all();
-
-  const byId = new Map<string, (typeof ownedRows)[number]>();
-  for (const row of [...ownedRows, ...sharedRows]) {
-    byId.set(row.trackId, row);
-  }
-  const trackRows = [...byId.values()];
   if (trackRows.length === 0) return [];
 
   const trackIds = trackRows.map((row) => row.trackId);
-  const versionRows = db
+  const approvedVersions = db
     .select()
     .from(versions)
-    .where(inArray(versions.trackId, trackIds))
+    .where(and(inArray(versions.trackId, trackIds), eq(versions.status, "approved")))
     .all();
 
-  const versionsByTrack = new Map<string, (typeof versionRows)[number][]>();
-  for (const version of versionRows) {
-    const list = versionsByTrack.get(version.trackId) ?? [];
-    list.push(version);
-    versionsByTrack.set(version.trackId, list);
+  const approvedByTrack = new Map<string, (typeof approvedVersions)[number]>();
+  for (const version of approvedVersions) {
+    const existing = approvedByTrack.get(version.trackId);
+    if (!existing || version.versionNumber > existing.versionNumber) {
+      approvedByTrack.set(version.trackId, version);
+    }
   }
 
   const ownerIds = [...new Set(trackRows.map((row) => row.projectOwnerId))];
@@ -937,11 +908,10 @@ export function listTracksForUser(userId: string, ctx?: DataAccessContext): Libr
   const ownersById = new Map(owners.map((user) => [user.id, user]));
 
   const result: LibraryTrackDto[] = [];
-  const createdAtByTrack = new Map(trackRows.map((row) => [row.trackId, row.trackCreatedAt]));
   for (const row of trackRows) {
-    const list = (versionsByTrack.get(row.trackId) ?? []).slice().sort((a, b) => a.versionNumber - b.versionNumber);
-    if (list.length === 0) continue;
-    const preferred = list.find((version) => version.status === "approved") ?? list.at(-1)!;
+    const preferred = approvedByTrack.get(row.trackId);
+    if (!preferred) continue;
+
     const isStudioTrack = !row.composerId || row.composerId === row.projectOwnerId;
     const owner = ownersById.get(row.projectOwnerId);
     const ownerIsLabel = owner ? accountHasLabelPrivileges(owner) : false;
@@ -974,12 +944,13 @@ export function listTracksForUser(userId: string, ctx?: DataAccessContext): Libr
       status: preferred.status as VersionStatus,
       durationSeconds: preferred.durationSeconds,
       originalFilename: preferred.originalFilename,
-      unread: list.some((version) => Boolean(version.unreadForAdmin)),
+      unread: Boolean(preferred.unreadForAdmin),
+      committedAt: row.committedAt ?? null,
       href: notificationHref(row.projectId, row.trackId),
     });
   }
 
-  return result.sort((a, b) => (createdAtByTrack.get(b.id) ?? 0) - (createdAtByTrack.get(a.id) ?? 0));
+  return result.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
 }
 
 export function listUsersForAdmin() {
@@ -1456,12 +1427,45 @@ export function canManageTrackMedia(
 }
 
 export function isTrackApproved(trackId: string) {
-  const rows = getDb()
-    .select({ status: versions.status })
-    .from(versions)
-    .where(and(eq(versions.trackId, trackId), eq(versions.status, "approved")))
-    .all();
-  return rows.length > 0;
+  return getApprovedVersionForTrack(trackId) != null;
+}
+
+/** Sole approved mix for a track, if any. */
+export function getApprovedVersionForTrack(trackId: string) {
+  return (
+    getDb()
+      .select()
+      .from(versions)
+      .where(and(eq(versions.trackId, trackId), eq(versions.status, "approved")))
+      .get() ?? null
+  );
+}
+
+export function isTrackCommitted(trackId: string) {
+  const track = getDb().select({ committedAt: tracks.committedAt }).from(tracks).where(eq(tracks.id, trackId)).get();
+  return track?.committedAt != null;
+}
+
+export function commitTrack(trackId: string): { ok: true; committedAt: number } | { ok: false; error: string } {
+  const track = getDb().select().from(tracks).where(eq(tracks.id, trackId)).get();
+  if (!track || track.deletedAt != null) return { ok: false, error: "Track not found" };
+  if (track.committedAt != null) return { ok: false, error: "Already committed" };
+  if (!isTrackApproved(trackId)) return { ok: false, error: "Approve the mix before committing" };
+  const stemCount = listDeliveriesForTrack(trackId).filter((row) => row.kind === "stem").length;
+  if (stemCount === 0) {
+    return { ok: false, error: "Upload stems before committing" };
+  }
+  const committedAt = Date.now();
+  getDb().update(tracks).set({ committedAt }).where(eq(tracks.id, trackId)).run();
+  return { ok: true, committedAt };
+}
+
+export function uncommitTrack(trackId: string): { ok: true } | { ok: false; error: string } {
+  const track = getDb().select().from(tracks).where(eq(tracks.id, trackId)).get();
+  if (!track || track.deletedAt != null) return { ok: false, error: "Track not found" };
+  if (track.committedAt == null) return { ok: false, error: "Not committed" };
+  getDb().update(tracks).set({ committedAt: null }).where(eq(tracks.id, trackId)).run();
+  return { ok: true };
 }
 
 /** Mark one version as the sole approved mix on its track; siblings that were approved become review_requested. */

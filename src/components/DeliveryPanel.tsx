@@ -1,7 +1,14 @@
 "use client";
 
-import { useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { DeliveryDto, DeliveryKind } from "@/lib/types";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { DeliveryDto } from "@/lib/types";
+
+export type ApprovedFinalInfo = {
+  label: string;
+  filename: string;
+  href: string;
+};
 
 type Props = {
   trackId: string;
@@ -11,8 +18,12 @@ type Props = {
   busy?: boolean;
   /** Hide the section title when revealed from a track-row button. */
   compact?: boolean;
-  onUpload: (kind: DeliveryKind, files: File[]) => Promise<void>;
+  committed?: boolean;
+  canCommit?: boolean;
+  approvedFinal?: ApprovedFinalInfo | null;
+  onUploadStems: (files: File[]) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onCommittedChange?: () => Promise<void> | void;
 };
 
 function DownloadIcon({ className }: { className?: string }) {
@@ -31,57 +42,54 @@ function UploadIcon({ className }: { className?: string }) {
   );
 }
 
-function DeliveryRow({
-  item,
-  canUpload,
-  onDelete,
+function FileRow({
+  name,
+  href,
+  canRemove,
+  onRemove,
 }: {
-  item: DeliveryDto;
-  canUpload: boolean;
-  onDelete: (id: string) => Promise<void>;
+  name: string;
+  href: string;
+  canRemove?: boolean;
+  onRemove?: () => void;
 }) {
   return (
     <li className="flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1.5">
-      <span className="min-w-0 flex-1 truncate text-sm" title={item.originalFilename}>
-        {item.originalFilename}
+      <span className="min-w-0 flex-1 truncate text-sm" title={name}>
+        {name}
       </span>
       <a
-        href={`/api/deliveries/${item.id}`}
-        download={item.originalFilename}
+        href={href}
+        download={name}
         className="inline-flex shrink-0 items-center justify-center rounded-md bg-brass p-1.5 text-bg hover:brightness-110"
-        aria-label={`Download ${item.originalFilename}`}
+        aria-label={`Download ${name}`}
         title="Download"
       >
         <DownloadIcon className="h-3.5 w-3.5" />
       </a>
-      {canUpload && (
+      {canRemove && onRemove ? (
         <button
           type="button"
-          onClick={() => void onDelete(item.id)}
+          onClick={() => onRemove()}
           className="shrink-0 rounded-md px-1.5 py-1 text-mute hover:text-rose-300"
-          aria-label={`Remove ${item.originalFilename}`}
+          aria-label={`Remove ${name}`}
           title="Remove"
         >
           ×
         </button>
-      )}
+      ) : null}
     </li>
   );
 }
 
-function DropTile({
-  label,
+function StemDropZone({
   disabled,
   onFiles,
-  inputRef,
-  accept,
 }: {
-  label: string;
   disabled?: boolean;
   onFiles: (files: FileList | null) => void;
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  accept: string;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
   function onDragEnter(e: DragEvent) {
@@ -116,15 +124,15 @@ function DropTile({
         className={`flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-2 py-4 text-mute transition-colors disabled:opacity-40 ${
           dragging ? "border-brass bg-brass-dim text-brass" : "border-line bg-surface hover:border-brass hover:text-ink"
         }`}
-        aria-label={`Drop or choose ${label.toLowerCase()}`}
+        aria-label="Drop or choose stems"
       >
         <UploadIcon className="h-4 w-4" />
-        <span className="text-xs font-medium tracking-[0.14em] uppercase">{label}</span>
+        <span className="text-xs font-medium tracking-[0.14em] uppercase">Add stems</span>
       </button>
       <input
         ref={inputRef}
         type="file"
-        accept={accept}
+        accept="audio/*,.zip"
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -160,18 +168,64 @@ export function DeliveryPanel({
   canDownloadZip,
   busy,
   compact,
-  onUpload,
+  committed = false,
+  canCommit = false,
+  approvedFinal,
+  onUploadStems,
   onDelete,
+  onCommittedChange,
 }: Props) {
-  const finalRef = useRef<HTMLInputElement>(null);
-  const stemRef = useRef<HTMLInputElement>(null);
   const [zipping, setZipping] = useState(false);
-  const finals = deliveries.filter((item) => item.kind === "final");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [commitBusy, setCommitBusy] = useState(false);
+  const legacyFinals = deliveries.filter((item) => item.kind === "final");
   const stems = deliveries.filter((item) => item.kind === "stem");
+  const showCommit = canCommit && !committed && stems.length > 0;
+  const showUncommit = canCommit && committed;
+  const hasPackageFiles = Boolean(approvedFinal) || deliveries.length > 0;
 
-  function pick(kind: DeliveryKind, files: FileList | null) {
+  useEffect(() => {
+    if (!confirmOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setConfirmOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmOpen]);
+
+  function pickStems(files: FileList | null) {
     const list = files ? Array.from(files) : [];
-    if (list.length) void onUpload(kind, list);
+    if (list.length) void onUploadStems(list);
+  }
+
+  async function commitPackage() {
+    setCommitBusy(true);
+    try {
+      const res = await fetch(`/api/tracks/${trackId}/commit`, { method: "POST" });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Could not commit");
+      setConfirmOpen(false);
+      await onCommittedChange?.();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Could not commit");
+    } finally {
+      setCommitBusy(false);
+    }
+  }
+
+  async function uncommitPackage() {
+    if (!confirm("Uncommit this package? Versions and files can be edited again.")) return;
+    setCommitBusy(true);
+    try {
+      const res = await fetch(`/api/tracks/${trackId}/commit`, { method: "DELETE" });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Could not uncommit");
+      await onCommittedChange?.();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Could not uncommit");
+    } finally {
+      setCommitBusy(false);
+    }
   }
 
   async function downloadAll() {
@@ -185,7 +239,7 @@ export function DeliveryPanel({
       const blob = await res.blob();
       const cd = res.headers.get("Content-Disposition") ?? "";
       const match = /filename="([^"]+)"/.exec(cd);
-      const filename = match?.[1] ?? "finals-stems.zip";
+      const filename = match?.[1] ?? "package.zip";
       const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = href;
@@ -200,70 +254,154 @@ export function DeliveryPanel({
   }
 
   const zipButton =
-    canDownloadZip && deliveries.length > 0 ? (
+    canDownloadZip && hasPackageFiles ? (
       <button
         type="button"
         disabled={zipping || busy}
         onClick={() => void downloadAll()}
         className="type-ui inline-flex items-center gap-1 rounded-md bg-brass px-2 py-1 text-bg hover:brightness-110 disabled:opacity-40"
-        title={zipping ? "Zipping…" : "Download all"}
-        aria-label={zipping ? "Zipping" : "Download all"}
+        title={zipping ? "Zipping…" : "Download package"}
+        aria-label={zipping ? "Zipping" : "Download package"}
       >
         <DownloadIcon className="h-3.5 w-3.5" />
-        {zipping ? "…" : "All"}
+        {zipping ? "…" : "Zip"}
       </button>
     ) : null;
 
   return (
     <section className={`space-y-3 ${compact ? "px-1 py-1" : "rounded-lg border border-line p-3"}`}>
-      {(compact ? Boolean(zipButton) : true) && (
-        <div className={`flex items-center gap-2 ${compact ? "justify-end" : "justify-between"}`}>
-          {!compact && (
-            <h3 className="type-section">Finals & stems</h3>
-          )}
+      <div className={`flex flex-wrap items-center gap-2 ${compact ? "justify-end" : "justify-between"}`}>
+        {!compact ? (
+          <h3 className="type-section">{committed ? "Package locked" : "Package"}</h3>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
           {zipButton}
+          {showCommit ? (
+            <button
+              type="button"
+              disabled={busy || commitBusy}
+              onClick={() => setConfirmOpen(true)}
+              className="type-ui rounded-md bg-brass px-2.5 py-1 text-bg hover:brightness-110 disabled:opacity-40"
+            >
+              Commit package
+            </button>
+          ) : null}
+          {showUncommit ? (
+            <button
+              type="button"
+              disabled={busy || commitBusy}
+              onClick={() => void uncommitPackage()}
+              className="type-ui rounded-md border border-line px-2.5 py-1 text-mute hover:border-brass hover:text-brass disabled:opacity-40"
+            >
+              Uncommit
+            </button>
+          ) : null}
         </div>
-      )}
+      </div>
 
-      {canUpload && (
-        <div className="grid grid-cols-2 gap-2">
-          <DropTile
-            label="Final"
-            disabled={busy}
-            inputRef={finalRef}
-            accept="audio/*,.zip"
-            onFiles={(files) => pick("final", files)}
-          />
-          <DropTile
-            label="Stems"
-            disabled={busy}
-            inputRef={stemRef}
-            accept="audio/*,.zip"
-            onFiles={(files) => pick("stem", files)}
-          />
-        </div>
-      )}
+      {!compact && showCommit ? (
+        <p className="text-xs text-mute">
+          Locks the approved mix and stems when you&apos;re sure this is the delivery set.
+        </p>
+      ) : null}
+      {!compact && committed ? (
+        <p className="text-xs text-mute">Package is frozen. Zip download still works.</p>
+      ) : null}
 
-      {deliveries.length === 0 && !canUpload && <p className="text-xs text-mute">None yet.</p>}
+      {canUpload ? <StemDropZone disabled={busy} onFiles={pickStems} /> : null}
 
-      {deliveries.length > 0 && (
+      {!hasPackageFiles && !canUpload ? <p className="text-xs text-mute">None yet.</p> : null}
+
+      {(approvedFinal || legacyFinals.length > 0 || stems.length > 0) && (
         <div className="space-y-3">
-          {finals.length > 0 && (
-            <FileGroup title="Finals">
-              {finals.map((item) => (
-                <DeliveryRow key={item.id} item={item} canUpload={canUpload} onDelete={onDelete} />
+          {(approvedFinal || legacyFinals.length > 0) && (
+            <FileGroup title="Final">
+              {approvedFinal ? (
+                <FileRow
+                  name={`${approvedFinal.label} · ${approvedFinal.filename}`}
+                  href={approvedFinal.href}
+                />
+              ) : null}
+              {legacyFinals.map((item) => (
+                <FileRow
+                  key={item.id}
+                  name={item.originalFilename}
+                  href={`/api/deliveries/${item.id}`}
+                  canRemove={canUpload}
+                  onRemove={() => void onDelete(item.id)}
+                />
               ))}
             </FileGroup>
           )}
           {stems.length > 0 && (
             <FileGroup title="Stems">
               {stems.map((item) => (
-                <DeliveryRow key={item.id} item={item} canUpload={canUpload} onDelete={onDelete} />
+                <FileRow
+                  key={item.id}
+                  name={item.originalFilename}
+                  href={`/api/deliveries/${item.id}`}
+                  canRemove={canUpload}
+                  onRemove={() => void onDelete(item.id)}
+                />
               ))}
             </FileGroup>
           )}
         </div>
       )}
+
+      {confirmOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 p-4"
+            onClick={() => !commitBusy && setConfirmOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="commit-dialog-title"
+              className="w-full max-w-sm rounded-xl border border-line bg-surface p-4 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 id="commit-dialog-title" className="text-base font-medium text-ink">
+                Commit this package?
+              </h3>
+              <p className="mt-1 text-sm text-mute">
+                Locks the approved mix and stems. Anyone with access can still download Zip.
+              </p>
+              <ul className="mt-3 overflow-hidden rounded-lg border border-line bg-bg text-sm">
+                <li className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
+                  <span className="text-mute">Approved mix</span>
+                  <span className="font-medium text-ink">{approvedFinal?.label ?? "—"}</span>
+                </li>
+                <li className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-mute">Stems</span>
+                  <span className="font-medium text-ink">
+                    {stems.length} file{stems.length === 1 ? "" : "s"}
+                  </span>
+                </li>
+              </ul>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={commitBusy}
+                  onClick={() => setConfirmOpen(false)}
+                  className="type-ui rounded-md px-3 py-1.5 text-mute hover:text-ink disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={commitBusy}
+                  onClick={() => void commitPackage()}
+                  className="type-ui rounded-md border border-brass bg-brass px-3 py-1.5 text-bg hover:brightness-110 disabled:opacity-40"
+                >
+                  {commitBusy ? "Committing…" : "Commit"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

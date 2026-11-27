@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 import { formatTime } from "@/lib/format";
 import type { CommentDto } from "@/lib/types";
+import { getWaveformCache, peekWaveformCache, setWaveformCache } from "@/lib/waveform-cache";
 
 export type PlayerClip = {
   id: string;
@@ -41,7 +42,31 @@ type Slot = {
   ws: WaveSurfer;
   url: string;
   ready: boolean;
+  loadToken: number;
 };
+
+async function loadClipAudio(ws: WaveSurfer, clipId: string, url: string) {
+  const cached = peekWaveformCache(clipId, url) ?? (await getWaveformCache(clipId, url));
+  if (cached) {
+    await ws.load(url, cached.peaks, cached.duration);
+    return;
+  }
+  await ws.load(url);
+}
+
+function cachePeaksFrom(ws: WaveSurfer, clipId: string, url: string) {
+  try {
+    if (!ws.getDecodedData()) return;
+    const peaks = ws.exportPeaks({ channels: 1, maxLength: 1200, precision: 1000 });
+    const duration = ws.getDuration();
+    if (!peaks.length || !(duration > 0)) return;
+    // Skip rewrite when memory already has this url (loaded from cache).
+    if (peekWaveformCache(clipId, url)) return;
+    void setWaveformCache(clipId, url, peaks, duration);
+  } catch {
+    /* first paint without decode — nothing to cache */
+  }
+}
 
 export function WaveformPlayer({
   clips,
@@ -85,7 +110,7 @@ export function WaveformPlayer({
   playheadRef.current = current;
 
   const activeClip = clips.find((clip) => clip.id === activeId) ?? clips[0];
-  const waveHeight = inline ? 48 : compact ? 56 : 112;
+  const waveHeight = inline ? 44 : compact ? 56 : 112;
 
   useLayoutEffect(() => {
     const slots = slotsRef.current;
@@ -107,7 +132,11 @@ export function WaveformPlayer({
         if (existing.url !== clip.url) {
           existing.url = clip.url;
           existing.ready = false;
-          void existing.ws.load(clip.url);
+          existing.loadToken += 1;
+          const token = existing.loadToken;
+          void loadClipAudio(existing.ws, clip.id, clip.url).catch(() => {
+            if (token !== existing.loadToken) return;
+          });
         }
         existing.ws.setOptions({
           height: waveHeight,
@@ -122,7 +151,6 @@ export function WaveformPlayer({
 
       const ws = WaveSurfer.create({
         container: pane,
-        url: clip.url,
         height: waveHeight,
         barWidth: 2,
         barGap: 1.5,
@@ -136,11 +164,16 @@ export function WaveformPlayer({
         interact: live,
         dragToSeek: live,
       });
-      const slot: Slot = { ws, url: clip.url, ready: false };
+      const slot: Slot = { ws, url: clip.url, ready: false, loadToken: 1 };
       slots.set(clip.id, slot);
+      const token = slot.loadToken;
+      void loadClipAudio(ws, clip.id, clip.url).catch(() => {
+        if (token !== slot.loadToken) return;
+      });
 
       ws.on("ready", () => {
         slot.ready = true;
+        cachePeaksFrom(ws, clip.id, slot.url);
         if (activeIdRef.current !== clip.id) return;
         const d = ws.getDuration();
         const t = Math.min(Math.max(startAtRef.current, 0), d || 0);
@@ -316,9 +349,9 @@ export function WaveformPlayer({
         <div
           className={`relative w-full overflow-hidden touch-none ${
             inline
-              ? "h-full min-h-[40px] rounded-md bg-surface-2/60"
+              ? "h-full min-h-[32px] bg-transparent"
               : compact
-                ? "h-14 rounded-md border border-line bg-bg"
+                ? "h-14 bg-transparent"
                 : "h-[112px] rounded-lg bg-surface-2"
           } ${!live ? "cursor-pointer opacity-70 hover:opacity-100" : ""}`}
         >

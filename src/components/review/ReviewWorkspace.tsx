@@ -16,7 +16,8 @@ import { TrackEditMenu } from "@/components/TrackEditMenu";
 import { VersionPills } from "@/components/VersionPills";
 import { audioUrl } from "@/lib/audio-format";
 import { formatTime } from "@/lib/format";
-import { spacesEnabled, uploadDeliveriesToSpaces } from "@/lib/upload-client";
+import { attachPlaybackFile } from "@/lib/ffmpeg-swarm";
+import { spacesEnabled, uploadDeliveriesToSpaces, uploadVersionToSpaces } from "@/lib/upload-client";
 import type { ComposerDto, DeliveryKind, ProjectDto, TrackDto, VersionStatus, WorkspaceMode } from "@/lib/types";
 
 type StatusFilter = "all" | VersionStatus;
@@ -92,6 +93,9 @@ export function ReviewWorkspace({
   const [notesOpen, setNotesOpen] = useState(false);
   const [deliveriesOpenId, setDeliveriesOpenId] = useState<string | null>(null);
   const [mobileSheet, setMobileSheet] = useState<null | "comments">(null);
+  const [highlightTrackId, setHighlightTrackId] = useState(
+    initialTrackId && initial.tracks.some((t) => t.id === initialTrackId) ? initialTrackId : "",
+  );
   const projectMenuRef = useRef<HTMLDivElement>(null);
   const peopleRef = useRef<HTMLDivElement>(null);
   const peopleSearchRef = useRef<HTMLInputElement>(null);
@@ -273,6 +277,19 @@ export function ReviewWorkspace({
   }, [peopleOpen]);
 
   useEffect(() => {
+    if (!highlightTrackId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-track-id="${highlightTrackId}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    const clear = window.setTimeout(() => setHighlightTrackId(""), 2800);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+    };
+  }, [highlightTrackId]);
+
+  useEffect(() => {
     function onResize() {
       if (window.matchMedia("(min-width: 880px)").matches) setMobileSheet(null);
     }
@@ -404,6 +421,11 @@ export function ReviewWorkspace({
         const next = sortedTracks[nextIdx];
         if (keepPlaying) playTrackFromList(next.id);
         else selectTrack(next.id, { keepSheet: true });
+        window.requestAnimationFrame(() => {
+          document
+            .querySelector(`[data-track-id="${next.id}"]`)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
         return;
       }
 
@@ -502,6 +524,50 @@ export function ReviewWorkspace({
     await reload();
   }
 
+  async function uploadNewVersion(forTrackId: string, file: File) {
+    if (isReviewer || busy) return;
+    const target = project.tracks.find((item) => item.id === forTrackId);
+    if (!target || !ownsTrack(target)) return;
+    if (target.committedAt != null) return;
+    if (target.versions.some((row) => row.status === "approved")) return;
+    setBusy(true);
+    setError("");
+    try {
+      setBusyLabel(`Uploading new version…`);
+      let versionId = "";
+      if (await spacesEnabled()) {
+        const json = await uploadVersionToSpaces({
+          file,
+          projectId: project.id,
+          trackId: forTrackId,
+          onStatus: setBusyLabel,
+        });
+        versionId = json.version.id;
+      } else {
+        const data = new FormData();
+        data.set("projectId", project.id);
+        data.set("trackId", forTrackId);
+        setBusyLabel(`Converting ${file.name} to MP3…`);
+        await attachPlaybackFile(data, file, (ratio) => {
+          setBusyLabel(`Converting… ${Math.round(ratio * 100)}%`);
+        });
+        setBusyLabel(`Uploading…`);
+        const res = await fetch("/api/upload", { method: "POST", body: data });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error ?? "Upload failed");
+        versionId = json.version.id;
+      }
+      await reload();
+      selectTrack(forTrackId, { keepSheet: true });
+      if (versionId) setVersionId(versionId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setBusy(false);
+      setBusyLabel("");
+    }
+  }
+
   async function uploadDeliveries(kind: DeliveryKind, files: File[], forTrackId?: string) {
     const targetId = forTrackId ?? track?.id;
     if (!targetId || isReviewer) return;
@@ -524,7 +590,7 @@ export function ReviewWorkspace({
       data.set("trackId", targetId);
       data.set("kind", kind);
       for (const file of files) data.append("file", file);
-      setBusyLabel(`Uploading ${kind === "final" ? "finals" : "stems"}…`);
+      setBusyLabel(`Uploading stems…`);
       const res = await fetch("/api/deliveries", { method: "POST", body: data });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Upload failed");
@@ -551,6 +617,7 @@ export function ReviewWorkspace({
   async function setStatus(status: VersionStatus) {
     if (!version || !canSetStatus) return;
     if (status === "approved") {
+      if (!isAdmin) return;
       const latest = versions.at(-1);
       if (latest && latest.id !== version.id) {
         const ok = confirm(
@@ -863,31 +930,11 @@ export function ReviewWorkspace({
               Menu
             </button>
           )}
-          <div className="min-w-0 flex-1">
-            {!embedded && <p className="type-brand">Audio Review</p>}
-            {isAdmin ? (
-              <input
-                key={project.name}
-                defaultValue={project.name}
-                onBlur={(e) => void saveProjectName(project.name, e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-                className="type-title w-full max-w-md truncate bg-transparent outline-none focus:border-b focus:border-brass"
-                aria-label="Project title"
-              />
-            ) : (
-              <h1 className="type-title truncate">{project.name}</h1>
-            )}
-          </div>
 
           {isAdmin && (
             <div
               ref={peopleRef}
-              className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5"
+              className="relative z-20 flex shrink-0 items-center gap-1.5"
               data-no-activate
             >
               {project.composers.length > 0 && (
@@ -1026,7 +1073,7 @@ export function ReviewWorkspace({
                 {peopleOpen ? "×" : "+"}
               </button>
               {peopleOpen && (
-                <div className="absolute top-full left-1/2 z-40 mt-2 w-80 -translate-x-1/2 space-y-3 rounded-lg border border-line bg-surface p-3 shadow-xl">
+                <div className="absolute top-full left-0 z-40 mt-2 w-80 space-y-3 rounded-lg border border-line bg-surface p-3 shadow-xl">
                   <button
                     type="button"
                     onClick={() => void copy("invite")}
@@ -1146,6 +1193,33 @@ export function ReviewWorkspace({
               )}
             </div>
           )}
+
+          <div
+            className={`min-w-0 ${
+              isAdmin
+                ? "pointer-events-none absolute left-1/2 z-10 w-[min(100%,20rem)] -translate-x-1/2 text-center sm:w-[min(100%,28rem)]"
+                : "flex-1"
+            }`}
+          >
+            {!embedded && <p className="type-brand">Audio Review</p>}
+            {isAdmin ? (
+              <input
+                key={project.name}
+                defaultValue={project.name}
+                onBlur={(e) => void saveProjectName(project.name, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                className="type-title pointer-events-auto w-full truncate bg-transparent text-center outline-none focus:border-b focus:border-brass"
+                aria-label="Project title"
+              />
+            ) : (
+              <h1 className="type-title truncate">{project.name}</h1>
+            )}
+          </div>
 
           <div className="ml-auto flex shrink-0 items-center justify-end gap-2 sm:gap-3">
           {isAdmin && (
@@ -1318,21 +1392,31 @@ export function ReviewWorkspace({
                     item.versions.find((row) => row.status === "approved") ?? item.versions.at(-1);
                   const itemIsOwn = ownsTrack(item);
                   const itemVersion = selected && track?.id === item.id ? version : displayVersion;
-                  const itemCanSetStatus = Boolean(selected && itemVersion && (isAdmin || itemIsOwn));
+                  const itemCommitted = item.committedAt != null;
+                  const itemCanSetStatus = Boolean(
+                    selected && itemVersion && (isAdmin || itemIsOwn) && !itemCommitted,
+                  );
                   const itemApproved = item.versions.some((row) => row.status === "approved");
                   const itemRejected = badge === "rejected";
-                  const canUploadDeliveries = itemIsOwn && !isReviewer && itemApproved;
+                  const canUploadDeliveries = itemIsOwn && !isReviewer && itemApproved && !itemCommitted;
+                  const canCommitPackage = itemIsOwn && !isReviewer && itemApproved;
                   const hasDeliveries = (item.deliveries?.length ?? 0) > 0;
-                  const showDeliveriesButton = canUploadDeliveries || hasDeliveries;
+                  const showDeliveriesButton = canUploadDeliveries || hasDeliveries || canCommitPackage;
                   const deliveriesOpen = deliveriesOpenId === item.id;
                   const downloadVersion = itemVersion;
                   const previewClips =
                     !selected && displayVersion
                       ? [{ id: displayVersion.id, url: audioUrl(displayVersion.id, shareToken), comments: [] }]
                       : [];
+                  const highlighted = highlightTrackId === item.id;
+                  const approvedVersion = item.versions.find((row) => row.status === "approved");
+                  const approvedVersionLabel = approvedVersion
+                    ? `v${approvedVersion.versionNumber}`
+                    : undefined;
                   return (
                     <li
                       key={item.id}
+                      data-track-id={item.id}
                       onClick={(e) => {
                         const target = e.target as HTMLElement;
                         if (target.closest("a, button, input, textarea, select, [data-no-activate]")) return;
@@ -1342,9 +1426,11 @@ export function ReviewWorkspace({
                       className={`group relative cursor-pointer overflow-hidden rounded-xl border transition ${
                         itemRejected ? "opacity-45 grayscale" : ""
                       } ${
-                        selected || playing
-                          ? "border-brass/50 bg-surface shadow-[0_0_0_1px_rgba(212,160,84,0.2)]"
-                          : "border-line bg-surface hover:border-line hover:bg-surface-2/40"
+                        highlighted
+                          ? "border-brass bg-brass-dim/40 shadow-[0_0_0_2px_rgba(212,160,84,0.55)] ring-2 ring-brass/40"
+                          : selected || playing
+                            ? "border-brass/50 bg-surface shadow-[0_0_0_1px_rgba(212,160,84,0.2)]"
+                            : "border-line bg-surface hover:border-line hover:bg-surface-2/40"
                       }`}
                     >
                       <div className="grid min-[560px]:grid-cols-[minmax(0,1fr)_8.5rem]">
@@ -1486,6 +1572,9 @@ export function ReviewWorkspace({
                               selectTrack(item.id, { keepSheet: true });
                               setVersionId(id);
                             }}
+                            canAddVersion={itemIsOwn && !itemApproved && !itemCommitted && !isReviewer}
+                            addVersionDisabled={busy}
+                            onAddVersionFile={(file) => void uploadNewVersion(item.id, file)}
                           />
                         </div>
 
@@ -1496,7 +1585,11 @@ export function ReviewWorkspace({
                           <div className="flex min-w-0 flex-col gap-1.5">
                             <span className="type-section">Status</span>
                             <div className="min-w-0">
-                              {itemCanSetStatus && itemVersion ? (
+                              {itemCommitted ? (
+                                <span className="type-ui inline-flex shrink-0 rounded-full bg-emerald-950/60 px-1.5 py-0.5 text-emerald-300">
+                                  Committed
+                                </span>
+                              ) : itemCanSetStatus && itemVersion ? (
                                 <StatusDropdown
                                   compact
                                   status={itemVersion.status}
@@ -1515,20 +1608,24 @@ export function ReviewWorkspace({
                             <span className="type-section">Files</span>
                             <TrackDownloadControls
                               layout="rail"
+                              trackId={item.id}
                               deliveries={item.deliveries ?? []}
-                              previewHref={
-                                downloadVersion
-                                  ? audioUrl(downloadVersion.id, shareToken, "preview")
-                                  : undefined
+                              originalHref={
+                                approvedVersion
+                                  ? audioUrl(approvedVersion.id, shareToken, "download")
+                                  : downloadVersion
+                                    ? audioUrl(downloadVersion.id, shareToken, "download")
+                                    : undefined
                               }
-                              previewFilename={
-                                downloadVersion
-                                  ? downloadVersion.originalFilename.replace(/\.[^.]+$/, "") + ".mp3"
-                                  : undefined
+                              originalFilename={
+                                approvedVersion?.originalFilename ?? downloadVersion?.originalFilename
                               }
-                              showDeliveries={showDeliveriesButton}
-                              deliveriesOpen={deliveriesOpen}
-                              onToggleDeliveries={() => {
+                              showPackage={showDeliveriesButton}
+                              canUpload={canUploadDeliveries}
+                              committed={itemCommitted}
+                              canDownloadZip={!isReviewer}
+                              packageOpen={deliveriesOpen}
+                              onTogglePackage={() => {
                                 setDeliveriesOpenId((current) => (current === item.id ? null : item.id));
                                 if (!selected) selectTrack(item.id, { keepSheet: true });
                               }}
@@ -1544,10 +1641,22 @@ export function ReviewWorkspace({
                             trackId={item.id}
                             deliveries={item.deliveries ?? []}
                             canUpload={canUploadDeliveries}
-                            canDownloadZip={!isReviewer}
+                            canDownloadZip={false}
                             busy={busy}
-                            onUpload={(kind, files) => uploadDeliveries(kind, files, item.id)}
+                            committed={itemCommitted}
+                            canCommit={canCommitPackage}
+                            approvedFinal={
+                              approvedVersion
+                                ? {
+                                    label: approvedVersionLabel ?? "Approved",
+                                    filename: approvedVersion.originalFilename,
+                                    href: audioUrl(approvedVersion.id, shareToken, "download"),
+                                  }
+                                : null
+                            }
+                            onUploadStems={(files) => uploadDeliveries("stem", files, item.id)}
                             onDelete={trashDelivery}
+                            onCommittedChange={() => reload()}
                           />
                         </div>
                       )}
@@ -1624,7 +1733,7 @@ export function ReviewWorkspace({
               <p className="text-sm text-mute">No audio yet.</p>
             )}
             {!version && canAddTracks && visibleTracks.length === 0 && (
-              <p className="text-sm text-mute">No tracks yet — use Upload in the sidebar to add audio.</p>
+              <p className="text-sm text-mute">No tracks yet — use New track in the sidebar to add audio.</p>
             )}
           </div>
         </section>

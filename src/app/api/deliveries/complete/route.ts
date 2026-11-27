@@ -1,5 +1,5 @@
 import { getSessionUser, accessContextFor } from "@/lib/auth";
-import { canManageTrackMedia, createDelivery, isTrackApproved } from "@/lib/data";
+import { canManageTrackMedia, createDelivery, isTrackApproved, isTrackCommitted } from "@/lib/data";
 import { jsonError } from "@/lib/http";
 import { isSafeStoredKey, isSpacesConfigured, spacesObjectExists } from "@/lib/spaces";
 import type { DeliveryKind } from "@/lib/types";
@@ -22,12 +22,16 @@ export async function POST(request: Request) {
   const kind = body?.kind;
   const files = body?.files ?? [];
   if (!trackId) return jsonError("Track is required");
-  if (kind !== "final" && kind !== "stem") return jsonError("Kind must be final or stem");
+  if (kind === "final") {
+    return jsonError("The approved mix is the final. Upload stems only.", 400);
+  }
+  if (kind !== "stem") return jsonError("Kind must be stem");
   if (files.length === 0) return jsonError("Audio or zip files are required");
 
   const access = canManageTrackMedia(user.userId, trackId, ctx);
-  if (!access) return jsonError("Only the track owner can upload finals and stems", 403);
-  if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading finals and stems");
+  if (!access) return jsonError("Only the track owner can upload stems", 403);
+  if (isTrackCommitted(trackId)) return jsonError("This track is committed. Uncommit to upload files.", 403);
+  if (!isTrackApproved(trackId)) return jsonError("Approve the track before uploading stems");
 
   for (const file of files) {
     if (!isSafeStoredKey(file.storedFilename)) return jsonError("Invalid storage key");
